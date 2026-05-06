@@ -90,6 +90,17 @@ export { writeReport } from './output/json-writer.js';
 export { pull } from './contentful/pull.js';
 export { fromMigration, fromMigrations, writeMigrationSchemas, discoverMigrationFiles, MigrationMock } from './contentful/migration-adapter.js';
 export type { FromMigrationsOptions, FromMigrationsResult } from './contentful/migration-adapter.js';
+export { toContentfulImport } from './contentful/to-import.js';
+export type {
+  ToImportOptions,
+  ContentfulImportPayload,
+  ImportContentType,
+  ImportContentTypeField,
+  ImportEntry,
+  ImportAsset,
+  ImportAssetFile,
+  ImportLocale,
+} from './contentful/to-import.js';
 
 // ── WordPress ────────────────────────────────────────────────────
 export { readWXR, parseWXR, parseWXRString, stripGutenbergComments } from './wordpress/wxr-reader.js';
