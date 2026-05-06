@@ -2,6 +2,22 @@
 
 All notable changes to `content-model-simulator` are documented here.
 
+## [0.4.0] — 2026-05-05
+
+### Added
+- **`cms-sim to-import`** — new CLI subcommand that converts a simulation output directory into a JSON file ready for the official `contentful-import` CLI. Reads `manifest.json`, `entries/`, `assets.json`, and `validation-report.json` from `--input`, loads full schema definitions from `--schemas` (for validations / defaultValues / descriptions), and writes a single bundle to `--output`. Flags: `--space-id`, `--environment`, `--publish` (mark all entries/assets as published; default is draft), `--allow-errors` (override the simulation-errors gate). The simulator never connects to Contentful; the user runs `contentful-import` themselves when ready.
+- **`toContentfulImport(report, schemas, options)`** — pure transformation API behind the CLI, exported from the package entry alongside types `ToImportOptions`, `ContentfulImportPayload`, `ImportContentType`, `ImportContentTypeField`, `ImportEntry`, `ImportAsset`, `ImportAssetFile`, `ImportLocale`. Emits `contentTypes`, `entries`, `assets`, and `locales`. Editor interfaces are intentionally omitted (Contentful auto-creates defaults server-side). Validation gate throws when `report.errors.length > 0` unless `{ allowErrors: true }`. Publish state defaults to draft; `{ publish: true }` marks every entry and asset as published on import. Custom `spaceId` / `environment` fill `sys.space` / `sys.environment`.
+- **21 unit tests** for `toContentfulImport` — payload validates against a verbatim copy of `contentful-import`'s own Joi `payloadSchema` (v10.0.4), plus targeted assertions on the validation gate, publish flag, link shape pass-through, asset file resolution, locale shape, and sys metadata defaults.
+- **8 e2e tests** for `cms-sim to-import` — help, missing args, missing input dir, missing manifest.json, happy path (simulate → to-import → bundle JSON has expected shape), `--publish` flag end-to-end, `--space-id`/`--environment` override, output parent directory auto-creation.
+- **`examples/contentful-import/`** — end-to-end example with three annotated schemas (`category`, `author`, `blogPost`) that exercise required fields, single + array Link references, RichText, `unique`/`regexp`/`in`/`linkContentType`/`size` validations, and multi-locale fields. README walks through simulate → export → run `contentful-import`.
+- **README workflow #5** — "Bridge simulation → real migration (`to-import`)" added under Real workflows, explaining default-draft / `--publish` / validation gate semantics and pointing at the example.
+
+### Changed
+- **README narrative rewrite (positioning)** — sharpened the above-the-fold to attack the "just push it to the space and see" habit directly, added 3 impact bullets ("Validate models before migration", "Audit existing spaces without touching production", "Preview `contentful-migration` files locally"), replaced "Why this exists" with a "Why this matters" section that names the four costs the tool avoids (bad field design caught too late, broken migrations in production, hidden validation gaps, editorial chaos), renamed "Four workflows" → "Real workflows" with human-readable workflow names, and added a "Used in real projects" section with pointers to the WordPress/Sanity examples and the production-space audit numbers. Docs-only — no code changes.
+
+### Infrastructure
+- Added `contentful-import@10.0.4` and `joi@18` as **devDependencies** for tests only — used to validate generated import payloads against the upstream Joi schema. No impact on the published package: `dependencies` is still empty.
+
 ## [0.3.0] — 2026-04-17
 
 ### Added

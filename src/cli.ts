@@ -22,7 +22,7 @@ import { writeReport } from './output/json-writer.js';
 import { parseWXR } from './wordpress/wxr-reader.js';
 import { scaffoldFromWXR } from './wordpress/wxr-scaffold.js';
 import { fromMigrations, discoverMigrationFiles, writeMigrationSchemas } from './contentful/migration-adapter.js';
-import type { SimulationReport } from './types.js';
+import type { SimulationReport, Entry, Asset, ReportIssue } from './types.js';
 
 // ── Interfaces ───────────────────────────────────────────────────
 interface SimulateArgs {
@@ -1610,6 +1610,181 @@ ${c.cyan}Next steps:${c.reset}${isCurrentDir ? '' : `
 `);
 }
 
+// ── To-Import sub-command ────────────────────────────────────────
+async function toImportMain(argv: string[]): Promise<void> {
+  let inputDir: string | null = null;
+  let schemasDir: string | null = null;
+  let outputFile: string | null = null;
+  let spaceId: string | undefined;
+  let environment: string | undefined;
+  let allowErrors = false;
+  let publish = false;
+  let help = false;
+
+  for (const arg of argv) {
+    if (arg === '--help' || arg === '-h') { help = true; continue; }
+    if (arg === '--allow-errors') { allowErrors = true; continue; }
+    if (arg === '--publish') { publish = true; continue; }
+
+    const eq = arg.indexOf('=');
+    if (eq === -1) continue;
+    const key = arg.startsWith('--') ? arg.substring(2, eq) : arg.substring(0, eq);
+    const val = arg.substring(eq + 1);
+
+    switch (key) {
+      case 'input': inputDir = val; break;
+      case 'schemas': schemasDir = val; break;
+      case 'output': outputFile = val; break;
+      case 'space-id': spaceId = val; break;
+      case 'environment': environment = val; break;
+    }
+  }
+
+  if (help || !inputDir || !schemasDir || !outputFile) {
+    console.log(`
+${c.bold}Content Model Simulator — Export to Contentful Import${c.reset}
+
+Convert a simulation output directory into a JSON file that the official
+\`contentful-import\` CLI can consume. The simulator never connects to
+Contentful — you run \`contentful-import\` yourself when ready.
+
+${c.cyan}USAGE:${c.reset}
+  cms-sim to-import --input=<sim-dir> --schemas=<dir> --output=<file.json> [options]
+
+${c.cyan}REQUIRED:${c.reset}
+  --input=<dir>          Simulation output directory (manifest.json, entries/,
+                         assets.json, validation-report.json)
+  --schemas=<dir>        Original schema definitions directory (.js/.mjs/.json)
+                         Required for full content type fidelity (validations,
+                         defaultValues, descriptions).
+  --output=<file>        Output JSON file path
+
+${c.cyan}OPTIONS:${c.reset}
+  --space-id=<id>        Placeholder space id for sys.space (default: __simulation__)
+  --environment=<id>     Placeholder environment id (default: master)
+  --publish              Mark every entry/asset as published on import
+                         (default: import as draft)
+  --allow-errors         Export even if simulation has errors (default: blocked)
+  --help, -h             Show this help
+
+${c.cyan}EXAMPLES:${c.reset}
+  cms-sim to-import --input=./output/my-sim --schemas=./schemas --output=./bundle.json
+  cms-sim to-import --input=./output/my-sim --schemas=./schemas --output=./bundle.json --publish
+
+  ${c.dim}# Then run contentful-import yourself:${c.reset}
+  npx contentful-import --space-id=YOUR_SPACE --management-token=$CMA --content-file=./bundle.json
+`);
+    process.exit(help ? 0 : 1);
+  }
+
+  const inputPath = resolve(inputDir);
+  const schemasPath = resolve(schemasDir);
+  const outputPath = resolve(outputFile);
+
+  if (!existsSync(inputPath)) {
+    console.error(`${c.red}Error: --input directory not found: ${inputPath}${c.reset}`);
+    process.exit(1);
+  }
+  if (!existsSync(schemasPath)) {
+    console.error(`${c.red}Error: --schemas directory not found: ${schemasPath}${c.reset}`);
+    process.exit(1);
+  }
+
+  const manifestPath = join(inputPath, 'manifest.json');
+  if (!existsSync(manifestPath)) {
+    console.error(`${c.red}Error: manifest.json not found in ${inputPath}. Is this a simulation output dir?${c.reset}`);
+    process.exit(1);
+  }
+
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8')) as {
+    name?: string; timestamp?: string; baseLocale?: string; locales?: string[];
+    stats?: SimulationReport['stats'];
+  };
+
+  // Aggregate entries from entries/<ct>.json
+  const entries: Entry[] = [];
+  const entriesDir = join(inputPath, 'entries');
+  if (existsSync(entriesDir)) {
+    for (const f of readdirSync(entriesDir)) {
+      if (f.endsWith('.json')) {
+        const arr = JSON.parse(readFileSync(join(entriesDir, f), 'utf-8'));
+        if (Array.isArray(arr)) entries.push(...(arr as Entry[]));
+      }
+    }
+  }
+
+  // Read assets
+  let assets: Asset[] = [];
+  const assetsPath = join(inputPath, 'assets.json');
+  if (existsSync(assetsPath)) {
+    const parsed = JSON.parse(readFileSync(assetsPath, 'utf-8'));
+    assets = Array.isArray(parsed) ? (parsed as Asset[]) : ((parsed.assets ?? []) as Asset[]);
+  }
+
+  // Read validation report
+  let errors: ReportIssue[] = [];
+  let warnings: ReportIssue[] = [];
+  const validationPath = join(inputPath, 'validation-report.json');
+  if (existsSync(validationPath)) {
+    const v = JSON.parse(readFileSync(validationPath, 'utf-8')) as {
+      errors?: ReportIssue[]; warnings?: ReportIssue[];
+    };
+    errors = v.errors ?? [];
+    warnings = v.warnings ?? [];
+  }
+
+  const registry = new SchemaRegistry();
+  await registry.loadFromDirectory(schemasPath);
+
+  const report: SimulationReport = {
+    page: manifest.name ?? 'simulation',
+    timestamp: manifest.timestamp ?? new Date().toISOString(),
+    baseLocale: manifest.baseLocale ?? 'en-US',
+    locales: manifest.locales ?? ['en-US'],
+    contentTypes: {},
+    entries,
+    assets,
+    pageEntry: null,
+    errors,
+    warnings,
+    stats: manifest.stats ?? {
+      totalEntries: 0, totalComponents: 0, totalAssets: 0,
+      totalCTs: 0, totalLocales: 0, totalErrors: 0, totalWarnings: 0,
+    },
+  };
+
+  const { toContentfulImport } = await import('./contentful/to-import.js');
+
+  let payload;
+  try {
+    payload = toContentfulImport(report, registry, {
+      spaceId, environment, publish, allowErrors,
+    });
+  } catch (err) {
+    console.error(`${c.red}${c.bold}Error:${c.reset} ${(err as Error).message}`);
+    if (!allowErrors && errors.length > 0) {
+      console.error(`${c.dim}  Pass --allow-errors to override (not recommended).${c.reset}`);
+    }
+    process.exit(1);
+  }
+
+  const outDir = resolve(outputPath, '..');
+  if (!existsSync(outDir)) mkdirSync(outDir, { recursive: true });
+  writeFileSync(outputPath, JSON.stringify(payload, null, 2), 'utf-8');
+
+  console.log(`
+${c.green}${c.bold}✓ Bundle written:${c.reset} ${outputPath}
+
+  ${c.dim}Content types:${c.reset} ${payload.contentTypes.length}
+  ${c.dim}Entries:${c.reset}       ${payload.entries.length} ${publish ? `${c.green}(publish)${c.reset}` : `${c.dim}(draft)${c.reset}`}
+  ${c.dim}Assets:${c.reset}        ${payload.assets.length}
+  ${c.dim}Locales:${c.reset}       ${payload.locales.length}
+
+${c.cyan}Next steps:${c.reset}
+  npx contentful-import --space-id=YOUR_SPACE --management-token=$CMA --content-file=${basename(outputPath)}
+`);
+}
+
 // ── Entry point ──────────────────────────────────────────────────
 const rawArgs = process.argv.slice(2);
 const subCommand = rawArgs[0] === 'pull' ? 'pull'
@@ -1618,6 +1793,7 @@ const subCommand = rawArgs[0] === 'pull' ? 'pull'
   : rawArgs[0] === 'init' ? 'init'
   : rawArgs[0] === 'scaffold' ? 'scaffold'
   : rawArgs[0] === 'from-migrations' ? 'from-migrations'
+  : rawArgs[0] === 'to-import' ? 'to-import'
   : 'simulate';
 
 if (subCommand === 'pull') {
@@ -1652,6 +1828,12 @@ if (subCommand === 'pull') {
   });
 } else if (subCommand === 'init') {
   initMain(rawArgs.slice(1));
+} else if (subCommand === 'to-import') {
+  toImportMain(rawArgs.slice(1)).catch(err => {
+    console.error(`${c.red}${c.bold}Fatal error:${c.reset} ${err.message}`);
+    if (process.env.DEBUG) console.error(err.stack);
+    process.exit(1);
+  });
 } else {
   main().catch(err => {
     console.error(`${c.red}${c.bold}Fatal error:${c.reset} ${err.message}`);

@@ -2,27 +2,34 @@
 
 [![npm](https://img.shields.io/npm/v/content-model-simulator)](https://www.npmjs.com/package/content-model-simulator)
 ![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen)
-![Tests](https://img.shields.io/badge/tests-457%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-486%20passing-brightgreen)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**Preview Contentful content models locally before touching your real space.**
+**Stop designing Contentful models blind.**
 
-Stop iterating blind. Simulate content types, entries, references, and validation errors entirely offline — catch mistakes before they hit production, not after.
+You push a content type, realize a field is wrong, roll it back. You plan a CMS migration with no idea how the data will actually map. You change a field and hope nothing breaks downstream.
+
+This tool runs Contentful entirely offline — schemas, entries, validation, references, the full pipeline — so you catch mistakes before production sees them.
+
+- **Validate models before migration** — catch bad field design locally, not after import
+- **Audit existing spaces without touching production** — pull schemas and entries, inspect, iterate, all read-only
+- **Preview `contentful-migration` files locally** — replay your migration scripts against a mock, no Contentful connection
 
 <p align="center">
   <img src="docs/assets/content-browser-02.png" alt="Content Browser — browse entries, inspect fields, follow references" width="800" />
 </p>
 
-## Why this exists
+## Why this matters
 
-If you work with Contentful, you know the friction:
+"Just push it to the space and see" is the most expensive habit in Contentful development. Every iteration costs:
 
-- You design a content model, push it, realize a field is wrong, roll back, try again
-- You plan a CMS migration, but can't see how the data will actually look in Contentful until you import it
-- You change a content type and have no idea if existing entries will break
+- **Bad field design caught too late** — you find out a `Symbol` should've been a `Text` after editorial has 200 entries in it
+- **Broken migrations discovered in production** — the import runs, half the references are dangling, you spend a day cleaning up
+- **Hidden validation gaps between CMS and code** — Contentful enforces things your code doesn't, or vice versa, and bugs leak through
+- **Editorial chaos from untested content models** — the model "works" until editors hit the edge cases nobody planned for
 
-This tool lets you **simulate everything locally first**. Define your schemas, point at your data (or let it generate mock data), and get an interactive preview that looks like the real Contentful dashboard — without uploading anything.
+This tool collapses the loop: define schemas, point at data (or generate mock data), and get the same Contentful dashboard view you'd see after import — locally, in seconds, without uploading anything.
 
 ## 30-second quick start
 
@@ -92,16 +99,20 @@ Interactive SVG diagram of your content types and their relationships. Zoom, pan
 | **CMS migration preview** | Feed WordPress XML, Sanity NDJSON, or generic JSON exports alongside your Contentful schemas. See exactly how the migrated content will look. |
 | **CI/CD validation** | `cms-sim validate --json` for pipelines. Exit code 1 on errors. |
 
-## Four workflows
+## Real workflows
 
-### 1. Design a content model (no data needed)
+### 1. From-scratch model design
+
+Sketch a model, generate mock entries, see how it actually feels in the Contentful UI — before any space exists.
 
 ```bash
 npx cms-sim --schemas=schemas/ --open
 npx cms-sim --schemas=schemas/ --locales=en,es,fr --entries-per-type=10 --open
 ```
 
-### 2. Work with your existing Contentful model
+### 2. Existing space audit (pull → inspect → iterate)
+
+Read-only pull from a live space. Inspect schemas and entries locally, change things, re-simulate. Production never sees the iteration.
 
 ```bash
 # Download your current model (read-only)
@@ -121,20 +132,24 @@ npx cms-sim --schemas=my-project/schemas/ --input=my-project/data/entries.ndjson
 
 > **Why `--management-token`?** The Contentful CDA may omit editor-level validations (`in`, `regexp`, `size`, `range`, `unique`) from content type responses. Adding a CMA token ensures your pulled schemas include every validation rule, so the simulator can catch the same errors Contentful would reject.
 
-### 3. Preview a CMS migration
+### 3. WordPress / Sanity migration planning
+
+Point the simulator at a real export. See exactly how the migrated content will land — fields, references, locales, the works — before importing anything.
 
 ```bash
 # WordPress XML
 npx cms-sim --schemas=schemas/ --input=data/export.xml --open
 
-# Sanity NDJSON
+# Sanity NDJSON (with custom transformers)
 npx cms-sim --schemas=schemas/ --input=data/export.ndjson --transforms=transforms/ --open
 
-# Auto-scaffold schemas from WordPress
+# Auto-scaffold schemas + transforms from a WordPress export
 npx cms-sim scaffold --input=data/export.xml --output=my-project/
 ```
 
-### 4. Convert existing contentful-migration scripts
+### 4. `contentful-migration` preview (`from-migrations`)
+
+You already have migration scripts as your source of truth. Replay them against a mock and see the resulting model — without running them against a real Contentful environment.
 
 ```bash
 # Convert migration files → cms-sim schemas (no Contentful connection needed)
@@ -148,6 +163,38 @@ npx cms-sim --schemas=./schemas/ --open
 ```
 
 > **Why?** Many teams already have `contentful-migration` files as their content model source of truth. `from-migrations` lets you preview the model locally without running migrations against a real Contentful space.
+
+### 5. Bridge simulation → real migration (`to-import`)
+
+When the simulation looks right, export a JSON bundle that the official `contentful-import` CLI consumes. The simulator never connects to Contentful — you run `contentful-import` yourself when ready.
+
+```bash
+# 1. Simulate locally (iterate until the model looks right)
+npx cms-sim --schemas=./schemas/ --output=./output/my-sim --name=my-sim
+
+# 2. Export the bundle
+npx cms-sim to-import \
+  --input=./output/my-sim \
+  --schemas=./schemas/ \
+  --output=./bundle.json
+
+# 3. Push to Contentful with their official tool
+npx contentful-import \
+  --space-id=YOUR_SPACE \
+  --management-token=$CMA_TOKEN \
+  --content-file=./bundle.json
+```
+
+> **Default behavior is intentional.** Entries import as **draft** (you publish from the Contentful UI when ready); pass `--publish` to mark everything as published on import. The export **refuses** if the simulation has validation errors; pass `--allow-errors` to override. Editor interfaces are omitted — Contentful creates defaults server-side. End-to-end example with annotated schemas: [examples/contentful-import/](examples/contentful-import/).
+
+## Used in real projects
+
+This tool was built and dogfooded across actual content modeling work:
+
+- **WordPress → Contentful migration planning** — Gutenberg-heavy blog imports previewed before touching the live space ([examples/wordpress/](examples/wordpress/))
+- **Sanity → Contentful evaluation** — multi-locale NDJSON imports with custom transformers, validated before any data was written to Contentful ([examples/sanity/](examples/sanity/))
+- **Existing Contentful space audits** — pulled schemas and entries from production spaces (verified against real spaces with 5,200+ entries and 23 content types) without modifying anything
+- **`contentful-migration` script previews** — migration files replayed locally to catch field-design mistakes before running them against a real environment
 
 ## What this tool does NOT do
 
@@ -227,6 +274,25 @@ cms-sim diff --old=<dir> --new=<dir> [--json]
 Compare two schema directories or simulation outputs.
 ```
 
+### To Import (export bundle for `contentful-import`)
+
+```
+cms-sim to-import --input=<sim-dir> --schemas=<dir> --output=<file.json> [options]
+
+  --input=<dir>          Simulation output directory (manifest.json, entries/, ...)
+  --schemas=<dir>        Original schemas dir (.js/.mjs/.json) — needed for full
+                         CT fidelity (validations, defaultValues, descriptions)
+  --output=<file>        Output JSON file path
+  --space-id=<id>        Placeholder space id for sys.space (default: __simulation__)
+  --environment=<id>     Placeholder environment id (default: master)
+  --publish              Mark every entry/asset as published on import (default: draft)
+  --allow-errors         Export even if simulation has errors (default: blocked)
+
+Produces a JSON bundle compatible with the official `contentful-import` CLI.
+The simulator never connects to Contentful — you run `contentful-import` yourself
+when ready: `npx contentful-import --content-file=<file.json>`.
+```
+
 ### From Migrations
 
 ```
@@ -281,7 +347,7 @@ fs.writeFileSync('./output/content-browser.html', generateContentBrowserHTML(rep
 fs.writeFileSync('./output/visual-report.html', generateModelGraphHTML(report));
 ```
 
-Full API exports: `simulate`, `readDocuments`, `readDocumentsStream`, `SchemaRegistry`, `TransformerRegistry`, `generateMockData`, `generateContentBrowserHTML`, `generateModelGraphHTML`, `writeReport`, `diffSchemas`, `diffReports`, `pull`, `fromMigrations`, `fromMigration`, `writeMigrationSchemas`, `discoverMigrationFiles`, `MigrationMock`, `readWXR`, `parseWXR`, `readSanity`, `parseSanity`, `htmlToRichText`, `looksLikeHTML`, `isRichTextDocument`, `stripGutenbergComments`.
+Full API exports: `simulate`, `readDocuments`, `readDocumentsStream`, `SchemaRegistry`, `TransformerRegistry`, `generateMockData`, `generateContentBrowserHTML`, `generateModelGraphHTML`, `writeReport`, `diffSchemas`, `diffReports`, `pull`, `fromMigrations`, `fromMigration`, `writeMigrationSchemas`, `discoverMigrationFiles`, `MigrationMock`, `toContentfulImport`, `readWXR`, `parseWXR`, `readSanity`, `parseSanity`, `htmlToRichText`, `looksLikeHTML`, `isRichTextDocument`, `stripGutenbergComments`.
 
 ## Content Type Schema Format
 

@@ -878,3 +878,169 @@ describe('CLI: from-migrations', () => {
     assert.ok(fs.existsSync(path.join(simDir, 'content-browser.html')));
   });
 });
+
+// ─── To-Import sub-command ───────────────────────────────────────
+
+describe('CLI: to-import subcommand', () => {
+  let workDir: string | undefined;
+
+  afterEach(() => {
+    if (workDir) cleanup(workDir);
+    workDir = undefined;
+  });
+
+  async function simulateInto(target: string): Promise<void> {
+    await cli([
+      `--schemas=${SCHEMAS_DIR}`,
+      `--output=${target}`,
+      '--entries-per-type=2',
+      '--name=e2e-import',
+    ]);
+  }
+
+  it('shows help with to-import --help', async () => {
+    const { stdout } = await cli(['to-import', '--help']);
+    assert.ok(stdout.includes('Export to Contentful Import'));
+    assert.ok(stdout.includes('--input'));
+    assert.ok(stdout.includes('--schemas'));
+    assert.ok(stdout.includes('--output'));
+    assert.ok(stdout.includes('--publish'));
+    assert.ok(stdout.includes('--allow-errors'));
+  });
+
+  it('exits with error when required args are missing', async () => {
+    await assert.rejects(() => cli(['to-import']), (err: any) => {
+      const out = (err.stdout || '') + (err.stderr || '');
+      assert.ok(out.includes('--input'));
+      return true;
+    });
+  });
+
+  it('exits with error when --input directory does not exist', async () => {
+    workDir = tmpDir();
+    await assert.rejects(
+      () =>
+        cli([
+          'to-import',
+          '--input=/nonexistent/sim-dir',
+          `--schemas=${SCHEMAS_DIR}`,
+          `--output=${path.join(workDir!, 'bundle.json')}`,
+        ]),
+      (err: any) => {
+        const out = (err.stdout || '') + (err.stderr || '');
+        assert.ok(out.includes('not found'));
+        return true;
+      },
+    );
+  });
+
+  it('exits with error when --input has no manifest.json', async () => {
+    workDir = tmpDir();
+    const fakeSim = path.join(workDir, 'fake-sim');
+    fs.mkdirSync(fakeSim);
+    await assert.rejects(
+      () =>
+        cli([
+          'to-import',
+          `--input=${fakeSim}`,
+          `--schemas=${SCHEMAS_DIR}`,
+          `--output=${path.join(workDir!, 'bundle.json')}`,
+        ]),
+      (err: any) => {
+        const out = (err.stdout || '') + (err.stderr || '');
+        assert.ok(out.includes('manifest.json'));
+        return true;
+      },
+    );
+  });
+
+  it('happy path: simulate then to-import produces a valid bundle', async () => {
+    workDir = tmpDir();
+    const simDir = path.join(workDir, 'sim');
+    const bundle = path.join(workDir, 'bundle.json');
+
+    await simulateInto(simDir);
+    const { stdout } = await cli([
+      'to-import',
+      `--input=${simDir}`,
+      `--schemas=${SCHEMAS_DIR}`,
+      `--output=${bundle}`,
+    ]);
+
+    const plain = stripAnsi(stdout);
+    assert.ok(plain.includes('Bundle written'));
+    assert.ok(plain.includes('Content types:'));
+    assert.ok(plain.includes('(draft)'));
+    assert.ok(fs.existsSync(bundle));
+
+    const payload = JSON.parse(fs.readFileSync(bundle, 'utf-8'));
+    assert.ok(Array.isArray(payload.contentTypes) && payload.contentTypes.length > 0);
+    assert.ok(Array.isArray(payload.entries) && payload.entries.length > 0);
+    assert.ok(Array.isArray(payload.locales) && payload.locales.length > 0);
+
+    const entry = payload.entries[0];
+    assert.equal(entry.sys.type, 'Entry');
+    assert.equal(entry.sys.contentType.sys.linkType, 'ContentType');
+    assert.equal(entry.sys.publishedVersion, undefined); // default = draft
+    assert.equal(entry.sys.space.sys.id, '__simulation__');
+    assert.equal(entry.sys.environment.sys.id, 'master');
+  });
+
+  it('--publish marks every entry/asset as published', async () => {
+    workDir = tmpDir();
+    const simDir = path.join(workDir, 'sim');
+    const bundle = path.join(workDir, 'bundle.json');
+
+    await simulateInto(simDir);
+    const { stdout } = await cli([
+      'to-import',
+      `--input=${simDir}`,
+      `--schemas=${SCHEMAS_DIR}`,
+      `--output=${bundle}`,
+      '--publish',
+    ]);
+
+    assert.ok(stripAnsi(stdout).includes('(publish)'));
+    const payload = JSON.parse(fs.readFileSync(bundle, 'utf-8'));
+    for (const entry of payload.entries) {
+      assert.ok(entry.sys.publishedVersion, 'entry should have publishedVersion');
+    }
+  });
+
+  it('--space-id and --environment override placeholders', async () => {
+    workDir = tmpDir();
+    const simDir = path.join(workDir, 'sim');
+    const bundle = path.join(workDir, 'bundle.json');
+
+    await simulateInto(simDir);
+    await cli([
+      'to-import',
+      `--input=${simDir}`,
+      `--schemas=${SCHEMAS_DIR}`,
+      `--output=${bundle}`,
+      '--space-id=real-space',
+      '--environment=staging',
+    ]);
+
+    const payload = JSON.parse(fs.readFileSync(bundle, 'utf-8'));
+    assert.equal(payload.entries[0].sys.space.sys.id, 'real-space');
+    assert.equal(payload.entries[0].sys.environment.sys.id, 'staging');
+    assert.equal(payload.contentTypes[0].sys.space.sys.id, 'real-space');
+  });
+
+  it('creates the output parent directory if missing', async () => {
+    workDir = tmpDir();
+    const simDir = path.join(workDir, 'sim');
+    const bundle = path.join(workDir, 'nested', 'sub', 'bundle.json');
+
+    await simulateInto(simDir);
+    await cli([
+      'to-import',
+      `--input=${simDir}`,
+      `--schemas=${SCHEMAS_DIR}`,
+      `--output=${bundle}`,
+    ]);
+
+    assert.ok(fs.existsSync(bundle));
+  });
+});

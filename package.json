@@ -1,7 +1,7 @@
 {
   "name": "content-model-simulator",
-  "version": "0.3.0",
-  "description": "Local-only simulator for Contentful content models. Preview entries, validate schemas, and browse content offline — never connects to Contentful.",
+  "version": "0.4.0",
+  "description": "Local-only simulator for Contentful content models. Preview entries, validate schemas, and export ready-to-import bundles — without connecting to Contentful.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -26,6 +26,7 @@
     "contentful",
     "content-model",
     "contentful-migration",
+    "contentful-import",
     "contentful-preview",
     "cms",
     "migration",
@@ -58,6 +59,8 @@
   ],
   "devDependencies": {
     "@types/node": "^25.6.0",
+    "contentful-import": "^10.0.4",
+    "joi": "^18.2.1",
     "typescript": "^6.0.2"
   }
 }
