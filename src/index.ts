@@ -85,6 +85,8 @@ export type { BrowserHTMLOptions } from './output/content-browser.js';
 export { generateModelGraphHTML } from './output/model-graph.js';
 export type { GraphHTMLOptions } from './output/model-graph.js';
 export { writeReport } from './output/json-writer.js';
+export { generateDiffHTML } from './output/diff-html.js';
+export type { DiffHTMLOptions } from './output/diff-html.js';
 
 // ── Contentful ───────────────────────────────────────────────────
 export { pull } from './contentful/pull.js';

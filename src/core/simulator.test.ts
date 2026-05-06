@@ -65,6 +65,36 @@ describe('simulate', () => {
     assert.ok(report.entries[0].fields.title);
   });
 
+  it('includes declared schemas with zero entries (matches Contentful semantics)', () => {
+    // author has no documents in the input, but it is declared.
+    // It should still appear in report.contentTypes with entryCount: 0,
+    // just like an empty CT exists in a real Contentful space.
+    const report = simulate({
+      documents: [makeDoc()],
+      schemas: { blogPost: blogPostDef, author: authorDef },
+    });
+
+    assert.ok(report.contentTypes.author, 'author should be in report.contentTypes even with no entries');
+    assert.equal(report.contentTypes.author.entryCount, 0);
+    assert.equal(report.contentTypes.author.defined, true);
+    assert.ok(report.contentTypes.blogPost);
+    assert.equal(report.contentTypes.blogPost.entryCount, 1);
+  });
+
+  it('emits all schemas via SchemaRegistry too', () => {
+    const registry = new SchemaRegistry();
+    registry.register(blogPostDef);
+    registry.register(authorDef);
+    const report = simulate({
+      documents: [makeDoc()],
+      schemas: registry,
+    });
+
+    assert.equal(Object.keys(report.contentTypes).length, 2);
+    assert.ok(report.contentTypes.blogPost);
+    assert.ok(report.contentTypes.author);
+  });
+
   it('detects locales from documents', () => {
     const report = simulate({
       documents: [

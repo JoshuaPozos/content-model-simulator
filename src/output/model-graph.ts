@@ -66,6 +66,24 @@ export function generateModelGraphHTML(report: SimulationReport, options: GraphH
     }
   }
 
+  // Schema-declared relationships — derived from `linkContentType` validations on
+  // Link or Array<Link> fields. Surfaces edges for content types with zero entries
+  // (which contribute nothing via the entry-walk above) so the graph reflects the
+  // model the user designed, not just the data sample. Existing entry-based edges
+  // keep their accurate `count`; schema-derived ones only fill the gaps.
+  for (const [fromCt, ctReport] of Object.entries(report.contentTypes)) {
+    if (ctReport.defined === false) continue;
+    for (const field of ctReport.fields) {
+      const targets = collectLinkContentTypes(field);
+      for (const toCt of targets) {
+        const key = `${fromCt}→${toCt}`;
+        if (!relMap.has(key)) {
+          relMap.set(key, { from: fromCt, to: toCt, fieldName: field.id, count: 0 });
+        }
+      }
+    }
+  }
+
   ctRelationships.push(...relMap.values());
 
   const graphData = {
@@ -163,6 +181,30 @@ function escapeHtml(s: unknown): string {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+/**
+ * Extract target content type IDs declared via `linkContentType` validation
+ * from a single field — for both single Link and Array<Link> fields.
+ *
+ * Returns the union of all target IDs declared across all `linkContentType`
+ * validations on the field (and its `items` for arrays). Returns `[]` for
+ * non-link fields or links without any `linkContentType` validation.
+ */
+function collectLinkContentTypes(field: SimulationReport['contentTypes'][string]['fields'][number]): string[] {
+  const targets = new Set<string>();
+  const isLink = field.type === 'Link' || (field.type === 'Array' && field.items?.type === 'Link');
+  if (!isLink) return [];
+
+  const sources = [field.validations, field.items?.validations];
+  for (const list of sources) {
+    if (!Array.isArray(list)) continue;
+    for (const v of list) {
+      const lct = (v as { linkContentType?: string[] }).linkContentType;
+      if (Array.isArray(lct)) for (const id of lct) targets.add(id);
+    }
+  }
+  return [...targets];
+}
+
 // ═══════════════════════════════════════════════════════════════════
 const GRAPH_CSS = `
 :root {
@@ -251,7 +293,9 @@ const typeColor = {
   'RichText': '#8B5CF6', 'Date': '#F97316'
 };
 
-const ctEntries = Object.entries(DATA.contentTypes).filter(([,ct]) => ct.entryCount > 0 || ct.id === 'page');
+// Render every defined CT, including those with zero entries — that's the model
+// the user designed. 'page' is rendered even when undefined as a legacy fallback.
+const ctEntries = Object.entries(DATA.contentTypes).filter(([,ct]) => ct.defined !== false || ct.id === 'page');
 const cardW = 260, cardHeaderH = 42, fieldH = 22, cardFooterH = 26, colGap = 160, rowGap = 40;
 
 const rels = DATA.ctRelationships;

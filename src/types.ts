@@ -108,6 +108,7 @@ export interface ReportContentType {
     required: boolean;
     localized: boolean;
     items?: ContentTypeFieldItems | null;
+    validations?: Validation[];
   }>;
 }
 

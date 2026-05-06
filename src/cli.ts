@@ -918,10 +918,13 @@ async function pullMain(argv: string[]): Promise<void> {
 // ── Diff sub-command ─────────────────────────────────────────────
 async function diffMain(argv: string[]): Promise<void> {
   let oldDir: string | null = null, newDir: string | null = null, help = false, jsonOut = false;
+  let htmlOut: string | null = null;
+  let openInBrowser = false;
 
   for (const arg of argv) {
     if (arg === '--help' || arg === '-h') { help = true; continue; }
     if (arg === '--json') { jsonOut = true; continue; }
+    if (arg === '--open') { openInBrowser = true; continue; }
 
     const eq = arg.indexOf('=');
     if (eq === -1) continue;
@@ -931,6 +934,7 @@ async function diffMain(argv: string[]): Promise<void> {
     switch (key) {
       case 'old': oldDir = val; break;
       case 'new': newDir = val; break;
+      case 'html': htmlOut = val; break;
     }
   }
 
@@ -949,15 +953,21 @@ ${c.cyan}REQUIRED:${c.reset}
   --new=<dir>   Updated directory (schemas/ or simulation output)
 
 ${c.cyan}OPTIONS:${c.reset}
-  --json        Output diff as JSON
-  --help, -h    Show this help
+  --json          Output diff as JSON to stdout
+  --html=<file>   Write a visual HTML diff to <file>
+  --open          Open the generated HTML in the browser (implies --html if no path given,
+                  defaults to ./diff.html)
+  --help, -h      Show this help
 
 ${c.cyan}EXAMPLES:${c.reset}
   cms-sim diff --old=v1/schemas/ --new=v2/schemas/
   cms-sim diff --old=output-v1/ --new=output-v2/
+  cms-sim diff --old=output-v1/ --new=output-v2/ --html=diff.html --open
 `);
     process.exit(help ? 0 : 1);
   }
+
+  if (openInBrowser && !htmlOut) htmlOut = './diff.html';
 
   const oldPath = resolve(oldDir);
   const newPath = resolve(newDir);
@@ -974,13 +984,15 @@ ${c.cyan}EXAMPLES:${c.reset}
   // Auto-detect mode: report diff if both dirs contain manifest.json
   const isReportDiff = existsSync(join(oldPath, 'manifest.json')) && existsSync(join(newPath, 'manifest.json'));
 
+  let diffResult: unknown;
   if (isReportDiff) {
     const { diffReports, formatReportDiff } = await import('./core/report-diff.js');
     const result = diffReports(oldPath, newPath);
+    diffResult = result;
 
     if (jsonOut) {
       console.log(JSON.stringify(result, null, 2));
-    } else {
+    } else if (!htmlOut) {
       console.log(`\n${c.cyan}${'═'.repeat(68)}${c.reset}`);
       console.log(`${c.bold}Content Model Simulator — Report Diff${c.reset}`);
       console.log(`${c.cyan}${'═'.repeat(68)}${c.reset}\n`);
@@ -997,10 +1009,11 @@ ${c.cyan}EXAMPLES:${c.reset}
     await newSchemas.loadFromDirectory(newPath);
 
     const result = diffSchemas(oldSchemas.getAll(), newSchemas.getAll());
+    diffResult = result;
 
     if (jsonOut) {
       console.log(JSON.stringify(result, null, 2));
-    } else {
+    } else if (!htmlOut) {
       console.log(`\n${c.cyan}${'═'.repeat(68)}${c.reset}`);
       console.log(`${c.bold}Content Model Simulator — Schema Diff${c.reset}`);
       console.log(`${c.cyan}${'═'.repeat(68)}${c.reset}\n`);
@@ -1009,6 +1022,26 @@ ${c.cyan}EXAMPLES:${c.reset}
       console.log(formatDiff(result));
       console.log('');
     }
+  }
+
+  // Write HTML output if requested
+  if (htmlOut) {
+    const { generateDiffHTML } = await import('./output/diff-html.js');
+    const html = generateDiffHTML(diffResult as never);
+    const htmlPath = resolve(htmlOut);
+    const outDir = resolve(htmlPath, '..');
+    if (!existsSync(outDir)) mkdirSync(outDir, { recursive: true });
+    writeFileSync(htmlPath, html, 'utf-8');
+    console.log(`${c.green}${c.bold}✓ Visual diff written:${c.reset} ${htmlPath}`);
+
+    if (openInBrowser) {
+      const cmd = process.platform === 'darwin' ? 'open'
+        : process.platform === 'win32' ? 'start'
+        : 'xdg-open';
+      execFile(cmd, [htmlPath], () => {});
+      console.log(`${c.cyan}Opening in browser...${c.reset}`);
+    }
+    console.log('');
   }
 }
 
