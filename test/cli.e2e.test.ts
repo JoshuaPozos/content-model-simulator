@@ -1044,3 +1044,114 @@ describe('CLI: to-import subcommand', () => {
     assert.ok(fs.existsSync(bundle));
   });
 });
+
+// ─── Diff --html (visual HTML diff) ──────────────────────────────
+
+describe('CLI: diff --html (visual HTML output)', () => {
+  let workDir: string | undefined;
+
+  afterEach(() => {
+    if (workDir) cleanup(workDir);
+    workDir = undefined;
+  });
+
+  it('mentions --html and --open in diff --help', async () => {
+    const { stdout } = await cli(['diff', '--help']);
+    assert.ok(stdout.includes('--html'));
+    assert.ok(stdout.includes('--open'));
+  });
+
+  it('writes a visual HTML diff for two schema directories', async () => {
+    workDir = tmpDir();
+    const v1 = path.join(workDir, 'v1');
+    const v2 = path.join(workDir, 'v2');
+    fs.mkdirSync(v1);
+    fs.mkdirSync(v2);
+
+    fs.writeFileSync(path.join(v1, 'blogPost.js'), `export default {
+      id: 'blogPost', name: 'Blog Post', displayField: 'title',
+      fields: [
+        { id: 'title', name: 'Title', type: 'Symbol', required: true, localized: true },
+      ],
+    };`);
+
+    fs.writeFileSync(path.join(v2, 'blogPost.js'), `export default {
+      id: 'blogPost', name: 'Blog Post', displayField: 'title',
+      fields: [
+        { id: 'title', name: 'Title', type: 'Symbol', required: true, localized: true },
+        { id: 'body', name: 'Body', type: 'Text', localized: true },
+      ],
+    };`);
+    fs.writeFileSync(path.join(v2, 'author.js'), `export default {
+      id: 'author', name: 'Author',
+      fields: [{ id: 'name', name: 'Name', type: 'Symbol' }],
+    };`);
+
+    const htmlOut = path.join(workDir, 'diff.html');
+    const { stdout } = await cli([
+      'diff',
+      `--old=${v1}`,
+      `--new=${v2}`,
+      `--html=${htmlOut}`,
+    ]);
+
+    assert.ok(stripAnsi(stdout).includes('Visual diff written'));
+    assert.ok(fs.existsSync(htmlOut));
+
+    const html = fs.readFileSync(htmlOut, 'utf-8');
+    assert.ok(html.startsWith('<!DOCTYPE html>'));
+    assert.ok(html.includes('blogPost'));
+    assert.ok(html.includes('author'));
+    assert.ok(html.includes('Schema Diff'));
+    assert.ok(html.includes('body')); // the new field
+  });
+
+  it('writes a full report-mode HTML diff when both inputs are simulation outputs', async () => {
+    workDir = tmpDir();
+    const oldSim = path.join(workDir, 'sim-old');
+    const newSim = path.join(workDir, 'sim-new');
+
+    await cli([
+      `--schemas=${SCHEMAS_DIR}`,
+      `--output=${oldSim}`,
+      '--entries-per-type=2',
+      '--name=v1',
+    ]);
+    await cli([
+      `--schemas=${SCHEMAS_DIR}`,
+      `--output=${newSim}`,
+      '--entries-per-type=4',
+      '--name=v2',
+    ]);
+
+    const htmlOut = path.join(workDir, 'diff.html');
+    await cli([
+      'diff',
+      `--old=${oldSim}`,
+      `--new=${newSim}`,
+      `--html=${htmlOut}`,
+    ]);
+
+    assert.ok(fs.existsSync(htmlOut));
+    const html = fs.readFileSync(htmlOut, 'utf-8');
+    // Report-mode title uses the manifest names
+    assert.ok(html.includes('v1'));
+    assert.ok(html.includes('v2'));
+    // Report-only sections present
+    assert.ok(html.includes('Entry counts'));
+  });
+
+  it('creates the output parent directory for --html', async () => {
+    workDir = tmpDir();
+    const v1 = path.join(workDir, 'v1');
+    const v2 = path.join(workDir, 'v2');
+    fs.mkdirSync(v1);
+    fs.mkdirSync(v2);
+    fs.writeFileSync(path.join(v1, 'a.js'), `export default { id: 'a', name: 'A', fields: [] };`);
+    fs.writeFileSync(path.join(v2, 'a.js'), `export default { id: 'a', name: 'A', fields: [{ id: 'x', name: 'X', type: 'Symbol' }] };`);
+
+    const htmlOut = path.join(workDir, 'nested', 'subfolder', 'diff.html');
+    await cli(['diff', `--old=${v1}`, `--new=${v2}`, `--html=${htmlOut}`]);
+    assert.ok(fs.existsSync(htmlOut));
+  });
+});

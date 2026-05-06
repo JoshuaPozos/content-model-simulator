@@ -95,9 +95,19 @@ export function generateContentBrowserHTML(report: SimulationReport, options: Br
     })),
   };
 
-  const ctOptions = Object.keys(ctDefs).sort().map(ct =>
-    `<option value="${escapeHtml(ct)}">${escapeHtml(ctDefs[ct].name || ct)}</option>`
-  ).join('\n          ');
+  // Pre-compute entry counts per content type so the dropdown can show
+  // "Resource Item (1152)" — surfaces which CTs have content at a glance,
+  // and prevents the "I selected X and got 0 entries" confusion when the
+  // pulled sample doesn't include certain CTs.
+  const entryCountByCT: Record<string, number> = {};
+  for (const e of allEntries) {
+    entryCountByCT[e.contentType] = (entryCountByCT[e.contentType] || 0) + 1;
+  }
+  const ctOptions = Object.keys(ctDefs).sort().map(ct => {
+    const count = entryCountByCT[ct] || 0;
+    const label = ctDefs[ct].name || ct;
+    return `<option value="${escapeHtml(ct)}">${escapeHtml(label)} (${count})</option>`;
+  }).join('\n          ');
 
   const localeOptions = report.locales.map(l =>
     `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`
@@ -133,15 +143,15 @@ ${options.customHead || ''}
     <div class="list-header">
       <h2>All content</h2>
       <div class="filter-row">
-        <select class="filter-select" id="ct-filter">
-          <option value="">Content type: Any</option>
+        <select class="filter-select" id="ct-filter" autocomplete="off">
+          <option value="" selected>Content type: Any</option>
           ${ctOptions}
         </select>
-        <select class="filter-select" id="locale-filter">
-          <option value="">Locale: All</option>
+        <select class="filter-select" id="locale-filter" autocomplete="off">
+          <option value="" selected>Locale: All</option>
           ${localeOptions}
         </select>
-        <input type="text" class="search-box" id="search-input" placeholder="Search entries...">
+        <input type="text" class="search-box" id="search-input" placeholder="Search entries..." autocomplete="off">
       </div>
       <div class="sort-row">
         <span class="entry-count" id="entry-count">${allEntries.length} entries</span>
@@ -152,7 +162,12 @@ ${options.customHead || ''}
       <span>Content Type</span>
       <span>Locales</span>
     </div>
-    <div class="entry-list" id="entry-list"></div>
+    <div class="entry-list" id="entry-list">
+      <div class="list-loading" id="list-loading">
+        <div class="spinner"></div>
+        <span>Loading ${allEntries.length} entries…</span>
+      </div>
+    </div>
   </div>
 
   <div class="detail-panel" id="detail-panel">
@@ -220,6 +235,9 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-
 .entry-count { font-size: 0.72rem; color: var(--gray-500); margin-left: auto; }
 
 .entry-list { flex: 1; overflow-y: auto; }
+.list-loading { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 48px 16px; color: var(--gray-500); font-size: 0.82rem; gap: 12px; }
+.list-loading .spinner { width: 28px; height: 28px; border: 3px solid var(--gray-200); border-top-color: var(--blue); border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .entry-row { display: flex; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--gray-100); cursor: pointer; transition: background 0.1s; gap: 8px; }
 .entry-row:hover { background: var(--blue-hover); }
 .entry-row.selected { background: var(--blue-light); }
@@ -326,9 +344,16 @@ const countEl = document.getElementById('entry-count');
 let selectedId = null;
 
 function getDisplayName(entry) {
-  const f = entry.fields;
-  const loc = entry.locales?.[0] || DATA.locales[0] || Object.keys(f?.internalName || {})[0] || 'en';
-  return f?.internalName?.[loc] || f?.title?.[loc] || f?.name?.[loc] || f?.lblTitle?.[loc] || entry.id;
+  const f = entry.fields || {};
+  const loc = entry.locales?.[0] || DATA.locales[0] || 'en';
+  // Prefer the CT's declared displayField when populated. This matches Contentful's
+  // own UI behavior — entries are titled by the field the model designer chose.
+  const ctDef = DATA.contentTypes[entry.contentType];
+  const df = ctDef?.displayField;
+  if (df && f[df]?.[loc]) return f[df][loc];
+  // Fallback heuristics for entries whose CT does not declare a displayField,
+  // or whose displayField is empty for this locale.
+  return f.title?.[loc] || f.name?.[loc] || f.internalName?.[loc] || f.lblTitle?.[loc] || entry.id;
 }
 
 function renderList() {
@@ -702,7 +727,18 @@ document.getElementById('locale-filter').onchange = function() {
 };
 document.getElementById('search-input').oninput = renderList;
 
-renderList();
+// Reset filters explicitly — Safari/Chrome restore form-element values between
+// reloads of the same URL even with autocomplete="off". This guarantees the
+// initial render shows "All content" instead of a previous session's selection.
+document.getElementById('ct-filter').value = '';
+document.getElementById('locale-filter').value = '';
+document.getElementById('search-input').value = '';
+
+// Defer the first render so the browser paints the loading spinner first.
+// Without this, the synchronous render of thousands of entries blocks the
+// browser before the loading state ever appears, leaving the user staring
+// at a blank list area.
+requestAnimationFrame(() => requestAnimationFrame(renderList));
 
 const pageEntry = DATA.entries.find(e => e.contentType === 'page');
 if (pageEntry) openEntry(pageEntry.id);

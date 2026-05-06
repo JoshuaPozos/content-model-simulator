@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/content-model-simulator)](https://www.npmjs.com/package/content-model-simulator)
 ![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen)
-![Tests](https://img.shields.io/badge/tests-486%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-510%20passing-brightgreen)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -269,9 +269,16 @@ Exits with code 1 if errors found. Use --json for machine-readable output.
 ### Diff
 
 ```
-cms-sim diff --old=<dir> --new=<dir> [--json]
+cms-sim diff --old=<dir> --new=<dir> [options]
 
-Compare two schema directories or simulation outputs.
+  --json          Output diff as JSON to stdout
+  --html=<file>   Write a visual HTML diff (KPI cards + per-CT drilldown +
+                  entry-count bars + issues lists)
+  --open          Open the generated HTML in the browser
+
+Auto-detects mode: if both dirs contain manifest.json, performs a full
+report diff (schemas + entry counts + validation issues + stats);
+otherwise compares schemas only.
 ```
 
 ### To Import (export bundle for `contentful-import`)
@@ -347,7 +354,7 @@ fs.writeFileSync('./output/content-browser.html', generateContentBrowserHTML(rep
 fs.writeFileSync('./output/visual-report.html', generateModelGraphHTML(report));
 ```
 
-Full API exports: `simulate`, `readDocuments`, `readDocumentsStream`, `SchemaRegistry`, `TransformerRegistry`, `generateMockData`, `generateContentBrowserHTML`, `generateModelGraphHTML`, `writeReport`, `diffSchemas`, `diffReports`, `pull`, `fromMigrations`, `fromMigration`, `writeMigrationSchemas`, `discoverMigrationFiles`, `MigrationMock`, `toContentfulImport`, `readWXR`, `parseWXR`, `readSanity`, `parseSanity`, `htmlToRichText`, `looksLikeHTML`, `isRichTextDocument`, `stripGutenbergComments`.
+Full API exports: `simulate`, `readDocuments`, `readDocumentsStream`, `SchemaRegistry`, `TransformerRegistry`, `generateMockData`, `generateContentBrowserHTML`, `generateModelGraphHTML`, `generateDiffHTML`, `writeReport`, `diffSchemas`, `diffReports`, `pull`, `fromMigrations`, `fromMigration`, `writeMigrationSchemas`, `discoverMigrationFiles`, `MigrationMock`, `toContentfulImport`, `readWXR`, `parseWXR`, `readSanity`, `parseSanity`, `htmlToRichText`, `looksLikeHTML`, `isRichTextDocument`, `stripGutenbergComments`.
 
 ## Content Type Schema Format
 

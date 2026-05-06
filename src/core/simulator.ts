@@ -128,6 +128,12 @@ export function simulate(
       neededCTs.add(targetType);
     }
   }
+  // Also include every declared schema, so the simulator reflects the
+  // model the user designed — even content types without source data,
+  // just like they'd exist as empty CTs in a real Contentful space.
+  for (const ctId of Object.keys(getAllSchemas())) {
+    neededCTs.add(ctId);
+  }
 
   // ─── Register CT definitions in report ──────────────────────────────
   for (const ctId of neededCTs) {
@@ -153,6 +159,8 @@ export function simulate(
           linkType: f.linkType || (f.items?.linkType) || null,
           required: f.required || false,
           localized: f.localized || false,
+          ...(f.items ? { items: f.items } : {}),
+          ...(f.validations && f.validations.length > 0 ? { validations: f.validations } : {}),
         })),
       };
 
