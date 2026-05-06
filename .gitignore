@@ -5,3 +5,4 @@ dist-e2e/
 *.tgz
 .DS_Store
 .env*
+.npmrc
