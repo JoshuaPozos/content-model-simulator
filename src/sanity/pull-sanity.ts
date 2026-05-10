@@ -22,6 +22,7 @@ import { inferSchemas } from './sanity-schema-inference.js';
 import type { InferenceWarning } from './sanity-schema-inference.js';
 import { mapDocumentRefs } from './sanity-ref-mapper.js';
 import { mapDocumentAssets, toAssetMetadata } from './sanity-asset-mapper.js';
+import { detectLocales, expandDocumentsByLocale } from './sanity-locale-expander.js';
 import type { ContentTypeDefinition, Document } from '../types.js';
 
 // ── Public API ───────────────────────────────────────────────────
@@ -81,43 +82,50 @@ export async function pullSanity(options: PullSanityOptions): Promise<PullSanity
     process.stdout.write(`  Read ${documents.length} document(s), ${assets.length} asset(s) from ${sourceLabel}\n`);
   }
 
-  // 2. Assign a locale to every document (entries.ndjson requires it).
-  //    Sanity exports don't carry a locale by default; we tag everything as
-  //    `defaultLocale` here and let M7 (multi-locale) detect i18n plugins.
-  const localizedDocs: Document[] = documents.map(d => ({
-    ...d,
-    locale: d.locale || defaultLocale,
-  }));
+  // 2. Map Sanity `_ref` refs to Contentful Entry-link shape and harvest
+  //    the per-field set of target content types (used below for the
+  //    `linkContentType` validation on the inferred Link fields).
+  const { documents: refMappedDocs, linkTargets } = mapDocumentRefs(documents);
 
-  // 3. Group documents by content type so we can infer schemas per type.
+  // 3. Map Sanity image references (`{_type: 'image', asset: {_ref}}`) to
+  //    the Contentful Link/Asset sys shape. The asset metadata is written
+  //    to `<output>/assets/assets.json` for downstream tooling.
+  const { documents: assetMappedDocs } = mapDocumentAssets(refMappedDocs, assets);
+
+  // 4. Detect i18n shape `{en: …, es: …}` in field values, then fan each
+  //    document out to one per locale (each field gets the locale-specific
+  //    value, falling back to the base locale when missing).
+  const { locales: detectedLocales, localizedFields } = detectLocales(assetMappedDocs);
+  const effectiveLocales = detectedLocales.length > 0 ? detectedLocales : [defaultLocale];
+  const effectiveBaseLocale = detectedLocales.includes(defaultLocale)
+    ? defaultLocale
+    : (effectiveLocales[0] || defaultLocale);
+  const expandedDocs = expandDocumentsByLocale(
+    assetMappedDocs,
+    effectiveLocales,
+    localizedFields,
+    { baseLocale: effectiveBaseLocale },
+  );
+
+  // 5. Group expanded docs by content type for schema inference.
   const typeGroups = new Map<string, Document[]>();
-  for (const d of localizedDocs) {
+  for (const d of expandedDocs) {
     const t = d.contentType;
     if (!typeGroups.has(t)) typeGroups.set(t, []);
     (typeGroups.get(t) as Document[]).push(d);
   }
 
-  // 4. Map Sanity `_ref` refs to Contentful Entry-link shape and harvest
-  //    the per-field set of target content types (used below for the
-  //    `linkContentType` validation on the inferred Link fields).
-  const { documents: refMappedDocs, linkTargets } = mapDocumentRefs(localizedDocs);
-
-  // 4b. Map Sanity image references (`{_type: 'image', asset: {_ref}}`) to
-  //     plain URLs so the simulator's `extractAssets` / `linkAssets` build
-  //     the Link Asset shape during simulation. The assets metadata is
-  //     written to `<output>/assets/assets.json` for downstream tooling.
-  const { documents: assetMappedDocs } = mapDocumentAssets(refMappedDocs, assets);
-
-  // 5. Infer schemas from the ORIGINAL Sanity-shaped data (the inference
-  //    logic recognizes `_type: 'reference'` shapes directly). The link
-  //    target map produced above feeds the `linkContentType` validations.
+  // 6. Infer schemas from the post-expansion `data` payloads (values are
+  //    now scalar within each locale, so Symbol/Text/Date/etc. classify
+  //    correctly). `linkTargets` + `localizedFields` add `linkContentType`
+  //    validations and `localized: true` flags respectively.
   const samplesByType = new Map(
     [...typeGroups.entries()].map(([typeId, docs]) => [
       typeId,
       docs.map(d => (d.data || {}) as Record<string, unknown>),
     ]),
   );
-  const { schemas, warnings } = inferSchemas(samplesByType, { linkTargets });
+  const { schemas, warnings } = inferSchemas(samplesByType, { linkTargets, localizedFields });
 
   if (verbose && warnings.length > 0) {
     process.stdout.write(`  ${warnings.length} inference warning(s):\n`);
@@ -130,8 +138,8 @@ export async function pullSanity(options: PullSanityOptions): Promise<PullSanity
   mkdirSync(output, { recursive: true });
 
   const localeConfig = {
-    baseLocale: defaultLocale,
-    locales: [defaultLocale],
+    baseLocale: effectiveBaseLocale,
+    locales: effectiveLocales,
     pulledAt: new Date().toISOString(),
     source: sourceLabel,
     sourceFormat: 'sanity-ndjson',
@@ -150,10 +158,10 @@ export async function pullSanity(options: PullSanityOptions): Promise<PullSanity
     writeFileSync(filePath, content, 'utf-8');
   }
 
-  if (assetMappedDocs.length > 0) {
+  if (expandedDocs.length > 0) {
     const dataDir = join(output, 'data');
     mkdirSync(dataDir, { recursive: true });
-    const ndjson = assetMappedDocs.map(d => JSON.stringify(d)).join('\n') + '\n';
+    const ndjson = expandedDocs.map(d => JSON.stringify(d)).join('\n') + '\n';
     writeFileSync(join(dataDir, 'entries.ndjson'), ndjson, 'utf-8');
   }
 
@@ -170,9 +178,9 @@ export async function pullSanity(options: PullSanityOptions): Promise<PullSanity
 
   if (verbose) {
     process.stdout.write(
-      `  Wrote ${schemas.length} schema(s) + ${assetMappedDocs.length} entry/entries + ${assets.length} asset(s) to ${output}\n`,
+      `  Wrote ${schemas.length} schema(s) + ${expandedDocs.length} entry/entries (${effectiveLocales.length} locale${effectiveLocales.length === 1 ? '' : 's'}) + ${assets.length} asset(s) to ${output}\n`,
     );
   }
 
-  return { schemas, documents: assetMappedDocs, assets, warnings, output };
+  return { schemas, documents: expandedDocs, assets, warnings, output };
 }

@@ -123,3 +123,5 @@ export { mapRefsToContentful, mapDocumentRefs } from './sanity/sanity-ref-mapper
 export type { RefMapResult } from './sanity/sanity-ref-mapper.js';
 export { buildAssetUrlMap, mapImageRefsToLinks, mapDocumentAssets, toAssetMetadata } from './sanity/sanity-asset-mapper.js';
 export type { AssetMapResult, PullSanityAssetMeta } from './sanity/sanity-asset-mapper.js';
+export { detectLocales, expandDocumentsByLocale } from './sanity/sanity-locale-expander.js';
+export type { LocaleDetectionResult, ExpandOptions as LocaleExpandOptions } from './sanity/sanity-locale-expander.js';

@@ -53,6 +53,9 @@ export interface InferenceOptions {
    *  Link Entry fields (and Array<Link Entry> items) get a `linkContentType`
    *  validation derived from the actually-referenced types. */
   linkTargets?: Map<string, Set<string>>;
+  /** Optional map of `contentTypeId` → set of field ids that should be flagged
+   *  `localized: true` on the inferred schema. Produced by `detectLocales`. */
+  localizedFields?: Map<string, Set<string>>;
 }
 
 /** Documents grouped by content type (Sanity `_type`). */
@@ -68,14 +71,14 @@ export function inferSchemas(
   samplesByType: DocumentSamplesByType,
   options: InferenceOptions = {},
 ): InferenceResult {
-  const { requiredThreshold = 1.0, dominantThreshold = 0.66, linkTargets } = options;
+  const { requiredThreshold = 1.0, dominantThreshold = 0.66, linkTargets, localizedFields } = options;
   const warnings: InferenceWarning[] = [];
 
   const schemas: ContentTypeDefinition[] = [...samplesByType.keys()]
     .sort()
     .map(typeId => {
       const samples = (samplesByType.get(typeId) || []).filter(s => s && typeof s === 'object') as Array<Record<string, unknown>>;
-      const fields = inferFieldsForType(typeId, samples, { requiredThreshold, dominantThreshold, linkTargets }, warnings);
+      const fields = inferFieldsForType(typeId, samples, { requiredThreshold, dominantThreshold, linkTargets, localizedFields }, warnings);
       return {
         id: typeId,
         name: humanize(typeId),
@@ -92,7 +95,7 @@ export function inferSchemas(
 function inferFieldsForType(
   contentTypeId: string,
   samples: Array<Record<string, unknown>>,
-  thresholds: { requiredThreshold: number; dominantThreshold: number; linkTargets?: Map<string, Set<string>> },
+  thresholds: { requiredThreshold: number; dominantThreshold: number; linkTargets?: Map<string, Set<string>>; localizedFields?: Map<string, Set<string>> },
   warnings: InferenceWarning[],
 ): ContentTypeField[] {
   if (samples.length === 0) return [];
@@ -132,6 +135,7 @@ function inferFieldsForType(
     if (linkType) field.linkType = linkType;
     if (items) field.items = items;
     if (presence >= thresholds.requiredThreshold && values.length > 0) field.required = true;
+    if (thresholds.localizedFields?.get(contentTypeId)?.has(fieldId)) field.localized = true;
 
     // Derive `linkContentType` validation from observed refs in the corpus.
     // Only meaningful for Entry links — Asset links are M6 territory.
@@ -192,8 +196,14 @@ function detectShape(v: unknown): ValueShape | 'unknown' {
   }
   if (v && typeof v === 'object') {
     const obj = v as Record<string, unknown>;
+    // Sanity refs / images (pre-mapping)
     if (obj._type === 'reference' && typeof obj._ref === 'string') return 'reference';
     if (obj._type === 'image' && obj.asset && typeof obj.asset === 'object') return 'image';
+    // Contentful Link sys shape (post-mapping by sanity-ref-mapper / sanity-asset-mapper)
+    const sys = obj.sys as Record<string, unknown> | undefined;
+    if (sys && sys.type === 'Link' && sys.linkType === 'Entry') return 'reference';
+    if (sys && sys.type === 'Link' && sys.linkType === 'Asset') return 'image';
+    // Contentful RichText document
     if (obj.nodeType === 'document' && Array.isArray(obj.content)) return 'richtext';
     return 'object';
   }
