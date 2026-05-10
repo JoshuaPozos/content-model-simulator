@@ -113,6 +113,8 @@ export { pullWordpress } from './wordpress/pull-wordpress.js';
 export type { PullWordpressOptions, PullWordpressResult } from './wordpress/pull-wordpress.js';
 export { mapWordpressRefs } from './wordpress/wp-ref-mapper.js';
 export type { WordpressRefMapResult } from './wordpress/wp-ref-mapper.js';
+export { mapWordpressAssets } from './wordpress/wp-asset-mapper.js';
+export type { WordpressAssetMeta, WordpressAssetMapResult } from './wordpress/wp-asset-mapper.js';
 
 // ── Shared (source-agnostic pull plumbing) ──────────────────────
 export { inferSchemas } from './shared/schema-inference.js';

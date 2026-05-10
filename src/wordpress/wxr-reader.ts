@@ -338,13 +338,37 @@ function extractInlineTerms(xml: string): { categories: string[]; tags: string[]
   return { categories, tags };
 }
 
-/** Extract <wp:postmeta> key/value pairs (skips internal _prefixed keys). */
+/**
+ * Internal `_`-prefixed meta keys WordPress uses that downstream tooling
+ * (e.g., `cms-sim pull-wordpress`) needs to read. WordPress prefixes
+ * "internal" meta with `_` by convention — most of it is editor scratch
+ * (`_edit_lock`, `_edit_last`) and should stay filtered, but a few keys
+ * carry user-meaningful data:
+ *
+ *   _thumbnail_id            featured image (attachment post_id)
+ *   _wp_attached_file        attachment's path on disk
+ *   _wp_attachment_metadata  attachment's width/height/sizes serialized
+ *   _wp_page_template        page template slug
+ *
+ * Anything matching this set is included in `data.meta` even though it
+ * starts with `_`.
+ */
+const INCLUDED_INTERNAL_META_KEYS = new Set([
+  '_thumbnail_id',
+  '_wp_attached_file',
+  '_wp_attachment_metadata',
+  '_wp_page_template',
+]);
+
+/** Extract <wp:postmeta> key/value pairs. Filters internal `_`-prefixed
+ *  keys except for the curated set in `INCLUDED_INTERNAL_META_KEYS`. */
 function extractPostMeta(xml: string): Record<string, string> {
   const meta: Record<string, string> = {};
   for (const block of extractBlocks(xml, 'wp:postmeta')) {
     const key = extractTag(block, 'wp:meta_key');
     const value = extractTag(block, 'wp:meta_value');
-    if (key && !key.startsWith('_')) {
+    if (!key) continue;
+    if (!key.startsWith('_') || INCLUDED_INTERNAL_META_KEYS.has(key)) {
       meta[key] = value;
     }
   }

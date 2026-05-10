@@ -220,6 +220,43 @@ describe('pullWordpress — output contract', () => {
   });
 });
 
+// ── commit 4: assets fixture ─────────────────────────────────────
+
+const WXR_WITH_FEATURED_IMAGE = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"
+  xmlns:content="http://purl.org/rss/1.0/modules/content/"
+  xmlns:dc="http://purl.org/dc/elements/1.1/"
+  xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/"
+  xmlns:wp="http://wordpress.org/export/1.2/">
+  <channel>
+    <title>Test</title>
+    <link>https://example.com</link>
+    <language>en</language>
+    <item>
+      <title>Hero Image</title>
+      <wp:post_id>55</wp:post_id>
+      <wp:post_name>hero</wp:post_name>
+      <wp:status>inherit</wp:status>
+      <wp:post_type>attachment</wp:post_type>
+      <wp:attachment_url>https://example.com/wp-content/uploads/hero.jpg</wp:attachment_url>
+    </item>
+    <item>
+      <title>Featured Post</title>
+      <wp:post_id>42</wp:post_id>
+      <wp:post_date_gmt>2024-01-01 12:00:00</wp:post_date_gmt>
+      <wp:post_name>featured</wp:post_name>
+      <wp:status>publish</wp:status>
+      <wp:post_type>post</wp:post_type>
+      <content:encoded><![CDATA[<p>Content</p>]]></content:encoded>
+      <excerpt:encoded><![CDATA[]]></excerpt:encoded>
+      <wp:postmeta>
+        <wp:meta_key>_thumbnail_id</wp:meta_key>
+        <wp:meta_value><![CDATA[55]]></wp:meta_value>
+      </wp:postmeta>
+    </item>
+  </channel>
+</rss>`;
+
 // ── commit 3: ref rewriting + linkContentType inference ──────────
 
 describe('pullWordpress — refs (commit 3)', () => {
@@ -264,5 +301,72 @@ describe('pullWordpress — refs (commit 3)', () => {
 
     const tags = postSchema.fields.find(f => f.id === 'tags')!;
     assert.deepEqual(tags.items?.validations?.[0]?.linkContentType, ['tag']);
+  });
+});
+
+// ── commit 4: attachments → assets + featured_image → Link Asset ─
+
+describe('pullWordpress — assets (commit 4)', () => {
+  it('writes assets/assets.json with one entry per attachment', async () => {
+    await pullWordpress({ output: tmpDir, inputContent: WXR_WITH_FEATURED_IMAGE });
+    const assetsPath = path.join(tmpDir, 'assets', 'assets.json');
+    assert.ok(fs.existsSync(assetsPath));
+    const assets = JSON.parse(fs.readFileSync(assetsPath, 'utf-8'));
+    assert.equal(assets.length, 1);
+    assert.deepEqual(assets[0], {
+      id: 'wp_55',
+      title: 'Hero Image',
+      fileName: 'hero.jpg',
+      contentType: 'image/jpeg',
+      url: 'https://example.com/wp-content/uploads/hero.jpg',
+      size: 0,
+    });
+  });
+
+  it('drops attachments from entries.ndjson by default', async () => {
+    await pullWordpress({ output: tmpDir, inputContent: WXR_WITH_FEATURED_IMAGE });
+    const lines = fs.readFileSync(path.join(tmpDir, 'data', 'entries.ndjson'), 'utf-8').trim().split('\n');
+    assert.ok(!lines.some(l => JSON.parse(l).contentType === 'attachment'));
+  });
+
+  it('rewrites meta._thumbnail_id into a Link Asset sys on featuredImage', async () => {
+    await pullWordpress({ output: tmpDir, inputContent: WXR_WITH_FEATURED_IMAGE });
+    const post = fs
+      .readFileSync(path.join(tmpDir, 'data', 'entries.ndjson'), 'utf-8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l))
+      .find(e => e.id === 'wp_42');
+    assert.deepEqual(post.data.featuredImage, {
+      sys: { type: 'Link', linkType: 'Asset', id: 'wp_55' },
+    });
+  });
+
+  it('infers featuredImage as Link Asset in the post schema (via the shared shape detector)', async () => {
+    const result = await pullWordpress({ output: tmpDir, inputContent: WXR_WITH_FEATURED_IMAGE });
+    const postSchema = result.schemas.find(s => s.id === 'post')!;
+    const featured = postSchema.fields.find(f => f.id === 'featuredImage')!;
+    assert.equal(featured.type, 'Link');
+    assert.equal(featured.linkType, 'Asset');
+  });
+
+  it('still emits assets when --include-attachments is true (and re-adds entries)', async () => {
+    const result = await pullWordpress({
+      output: tmpDir,
+      inputContent: WXR_WITH_FEATURED_IMAGE,
+      includeAttachments: true,
+    });
+    // assets.json still written
+    assert.ok(fs.existsSync(path.join(tmpDir, 'assets', 'assets.json')));
+    // attachments back in entries.ndjson
+    const lines = fs.readFileSync(path.join(tmpDir, 'data', 'entries.ndjson'), 'utf-8').trim().split('\n');
+    assert.ok(lines.some(l => JSON.parse(l).contentType === 'attachment'));
+    assert.equal(result.assets.length, 1);
+  });
+
+  it('returns the assets array in memory', async () => {
+    const result = await pullWordpress({ output: tmpDir, inputContent: WXR_WITH_FEATURED_IMAGE });
+    assert.equal(result.assets.length, 1);
+    assert.equal(result.assets[0].id, 'wp_55');
   });
 });

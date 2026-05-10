@@ -24,6 +24,8 @@ import { join, resolve } from 'node:path';
 import { parseWXR } from './wxr-reader.js';
 import type { WXRSite } from './wxr-reader.js';
 import { mapWordpressRefs } from './wp-ref-mapper.js';
+import { mapWordpressAssets } from './wp-asset-mapper.js';
+import type { WordpressAssetMeta } from './wp-asset-mapper.js';
 import { inferSchemas } from '../shared/schema-inference.js';
 import type { InferenceWarning } from '../shared/schema-inference.js';
 import { detectLocales, expandDocumentsByLocale } from '../shared/locale-expander.js';
@@ -61,6 +63,8 @@ export interface PullWordpressOptions {
 export interface PullWordpressResult {
   schemas: ContentTypeDefinition[];
   documents: Document[];
+  /** Asset metadata written to `<output>/assets/assets.json`. */
+  assets: WordpressAssetMeta[];
   /** Site metadata as parsed from the WXR `<channel>` block. */
   site: WXRSite;
   /** Inference warnings (type conflicts, array-collapse fallbacks, etc.). */
@@ -150,29 +154,47 @@ export async function pullWordpress(options: PullWordpressOptions): Promise<Pull
   const wxrLocale = site.language ? site.language.split('-')[0] : null;
   const effectiveBaseLocale = forceLocale || defaultLocale || wxrLocale || 'en';
 
-  // 3. Filter unwanted content types. The default skip set drops nav menus,
-  //    templates, attachments (until commit 4 turns them into assets), etc.
+  // 3. Assign stable, prefixed ids on every doc BEFORE asset extraction so
+  //    `wp_<postId>` aligns between an attachment's `assets.json` entry and
+  //    any post's featuredImage Link Asset sys.
+  const idAssignedRaw: Document[] = documents.map(d => {
+    const id = deriveId(d) || d.id;
+    return { ...d, id };
+  });
+
+  // 4. Extract attachments → assets.json and rewrite featured-image refs
+  //    (`meta._thumbnail_id` → `featuredImage: Link Asset sys`). The
+  //    attachment documents are pulled OUT of the doc stream here — they
+  //    live in assets/ from now on, not in entries.ndjson, unless the user
+  //    passes `--include-attachments` (step 5b re-adds them).
+  const { documents: postAssetDocs, assets } = mapWordpressAssets(idAssignedRaw);
+
+  // 5. Filter unwanted content types. `attachment` is in the default skip
+  //    set; since asset extraction already dropped them, this is mostly a
+  //    safety net + the place the user-supplied `--skip-types` is applied.
   const skipSet = new Set<string>([
     ...DEFAULT_SKIP_TYPES,
     ...skipTypes,
   ]);
   if (includeAttachments) skipSet.delete('attachment');
-  const filteredDocs = documents.filter(d => !skipSet.has(d.contentType) || extraIncludeTypes.includes(d.contentType));
+  let filteredDocs = postAssetDocs.filter(
+    d => !skipSet.has(d.contentType) || extraIncludeTypes.includes(d.contentType),
+  );
 
-  // 4. Assign stable, prefixed ids so the ref mapper has predictable
-  //    targets for cross-document references.
-  const idAssignedDocs: Document[] = filteredDocs.map(d => {
-    const id = deriveId(d) || d.id;
-    return { ...d, id };
-  });
+  // 5b. Re-add attachment documents as entries when the user opted in via
+  //     `--include-attachments`. The assets metadata is still emitted.
+  if (includeAttachments) {
+    const attachmentDocs = idAssignedRaw.filter(d => d.contentType === 'attachment');
+    filteredDocs = [...filteredDocs, ...attachmentDocs];
+  }
 
-  // 5. Rewrite cross-document references (post.author / categories[] / tags[] /
-  //    category.parent) into Contentful Entry-link sys shapes, and harvest the
-  //    per-(content type, field) set of target content types for the inference
-  //    `linkContentType` derivation.
-  const { documents: refMappedDocs, linkTargets } = mapWordpressRefs(idAssignedDocs);
+  // 6. Rewrite cross-document entry references (post.author / categories[] /
+  //    tags[] / category.parent) into Contentful Entry-link sys shapes, and
+  //    harvest the per-(content type, field) set of target content types
+  //    for the inference `linkContentType` derivation.
+  const { documents: refMappedDocs, linkTargets } = mapWordpressRefs(filteredDocs);
 
-  // 6. Tag every doc with a locale (the WXR doesn't carry per-doc locales by
+  // 7. Tag every doc with a locale (the WXR doesn't carry per-doc locales by
   //    default; locale plugins like Polylang land in a follow-up commit).
   const localizedDocs: Document[] = refMappedDocs.map(d => ({
     ...d,
@@ -249,13 +271,23 @@ export async function pullWordpress(options: PullWordpressOptions): Promise<Pull
     writeFileSync(join(dataDir, 'entries.ndjson'), ndjson, 'utf-8');
   }
 
-  if (verbose) {
-    process.stdout.write(
-      `  Wrote ${schemas.length} schema(s) + ${expandedDocs.length} entry/entries (${effectiveLocales.length} locale${effectiveLocales.length === 1 ? '' : 's'}) to ${output}\n`,
+  if (assets.length > 0) {
+    const assetsDir = join(output, 'assets');
+    mkdirSync(assetsDir, { recursive: true });
+    writeFileSync(
+      join(assetsDir, 'assets.json'),
+      JSON.stringify(assets, null, 2) + '\n',
+      'utf-8',
     );
   }
 
-  return { schemas, documents: expandedDocs, site, warnings, output: resolve(output) };
+  if (verbose) {
+    process.stdout.write(
+      `  Wrote ${schemas.length} schema(s) + ${expandedDocs.length} entry/entries (${effectiveLocales.length} locale${effectiveLocales.length === 1 ? '' : 's'}) + ${assets.length} asset(s) to ${output}\n`,
+    );
+  }
+
+  return { schemas, documents: expandedDocs, assets, site, warnings, output: resolve(output) };
 }
 
 // ── Helpers ──────────────────────────────────────────────────────
