@@ -20,6 +20,7 @@ import { parseSanity, parseSanityString } from './sanity-reader.js';
 import type { SanityImageAsset } from './sanity-reader.js';
 import { inferSchemas } from './sanity-schema-inference.js';
 import type { InferenceWarning } from './sanity-schema-inference.js';
+import { mapDocumentRefs } from './sanity-ref-mapper.js';
 import type { ContentTypeDefinition, Document } from '../types.js';
 
 // ── Public API ───────────────────────────────────────────────────
@@ -94,14 +95,21 @@ export async function pullSanity(options: PullSanityOptions): Promise<PullSanity
     (typeGroups.get(t) as Document[]).push(d);
   }
 
-  // 4. Infer schemas from the normalized `data` payloads of each group.
+  // 4. Map Sanity `_ref` refs to Contentful Entry-link shape and harvest
+  //    the per-field set of target content types (used below for the
+  //    `linkContentType` validation on the inferred Link fields).
+  const { documents: refMappedDocs, linkTargets } = mapDocumentRefs(localizedDocs);
+
+  // 5. Infer schemas from the ORIGINAL Sanity-shaped data (the inference
+  //    logic recognizes `_type: 'reference'` shapes directly). The link
+  //    target map produced above feeds the `linkContentType` validations.
   const samplesByType = new Map(
     [...typeGroups.entries()].map(([typeId, docs]) => [
       typeId,
       docs.map(d => (d.data || {}) as Record<string, unknown>),
     ]),
   );
-  const { schemas, warnings } = inferSchemas(samplesByType);
+  const { schemas, warnings } = inferSchemas(samplesByType, { linkTargets });
 
   if (verbose && warnings.length > 0) {
     process.stdout.write(`  ${warnings.length} inference warning(s):\n`);
@@ -134,18 +142,18 @@ export async function pullSanity(options: PullSanityOptions): Promise<PullSanity
     writeFileSync(filePath, content, 'utf-8');
   }
 
-  if (localizedDocs.length > 0) {
+  if (refMappedDocs.length > 0) {
     const dataDir = join(output, 'data');
     mkdirSync(dataDir, { recursive: true });
-    const ndjson = localizedDocs.map(d => JSON.stringify(d)).join('\n') + '\n';
+    const ndjson = refMappedDocs.map(d => JSON.stringify(d)).join('\n') + '\n';
     writeFileSync(join(dataDir, 'entries.ndjson'), ndjson, 'utf-8');
   }
 
   if (verbose) {
     process.stdout.write(
-      `  Wrote ${schemas.length} schema(s) + ${localizedDocs.length} entry/entries to ${output}\n`,
+      `  Wrote ${schemas.length} schema(s) + ${refMappedDocs.length} entry/entries to ${output}\n`,
     );
   }
 
-  return { schemas, documents: localizedDocs, assets, warnings, output };
+  return { schemas, documents: refMappedDocs, assets, warnings, output };
 }

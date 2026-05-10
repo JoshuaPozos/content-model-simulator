@@ -226,3 +226,135 @@ describe('pullSanity — M1 output contract', () => {
     );
   });
 });
+
+// ── M4: refs rewritten + linkContentType derived ─────────────────
+
+const M4_FIXTURE = [
+  // Authors
+  JSON.stringify({
+    _id: 'a-1', _type: 'author',
+    _createdAt: '2025-01-01T00:00:00Z', _updatedAt: '2025-01-01T00:00:00Z', _rev: 'r1',
+    name: 'Alice',
+  }),
+  JSON.stringify({
+    _id: 'a-2', _type: 'author',
+    _createdAt: '2025-01-01T00:00:00Z', _updatedAt: '2025-01-01T00:00:00Z', _rev: 'r2',
+    name: 'Bob',
+  }),
+  // Categories
+  JSON.stringify({
+    _id: 'c-1', _type: 'category',
+    _createdAt: '2025-01-01T00:00:00Z', _updatedAt: '2025-01-01T00:00:00Z', _rev: 'r3',
+    title: 'Tech',
+  }),
+  // Tags
+  JSON.stringify({
+    _id: 't-1', _type: 'tag',
+    _createdAt: '2025-01-01T00:00:00Z', _updatedAt: '2025-01-01T00:00:00Z', _rev: 'r4',
+    label: 'ai',
+  }),
+  JSON.stringify({
+    _id: 't-2', _type: 'tag',
+    _createdAt: '2025-01-01T00:00:00Z', _updatedAt: '2025-01-01T00:00:00Z', _rev: 'r5',
+    label: 'ml',
+  }),
+  // Post #1 — single ref + array of refs
+  JSON.stringify({
+    _id: 'p-1', _type: 'post',
+    _createdAt: '2025-03-01T10:00:00Z', _updatedAt: '2025-03-01T12:00:00Z', _rev: 'r6',
+    title: 'Hello',
+    author: { _type: 'reference', _ref: 'a-1' },
+    category: { _type: 'reference', _ref: 'c-1' },
+    tags: [
+      { _type: 'reference', _ref: 't-1', _key: 'k1' },
+      { _type: 'reference', _ref: 't-2', _key: 'k2' },
+    ],
+  }),
+  // Post #2 — second post with different author target
+  JSON.stringify({
+    _id: 'p-2', _type: 'post',
+    _createdAt: '2025-03-02T10:00:00Z', _updatedAt: '2025-03-02T12:00:00Z', _rev: 'r7',
+    title: 'World',
+    author: { _type: 'reference', _ref: 'a-2' },
+    category: { _type: 'reference', _ref: 'c-1' },
+    tags: [],
+  }),
+].join('\n');
+
+describe('pullSanity — M4 refs + linkContentType', () => {
+  it('rewrites single Sanity refs to Contentful Entry Link shape in entries.ndjson', async () => {
+    await pullSanity({ output: tmpDir, inputContent: M4_FIXTURE });
+    const posts = fs.readFileSync(path.join(tmpDir, 'data', 'entries.ndjson'), 'utf-8')
+      .trim().split('\n').map(l => JSON.parse(l))
+      .filter(e => e.contentType === 'post');
+
+    const p1 = posts.find(p => p.id === 'p-1')!;
+    assert.deepEqual(p1.data.author, { sys: { type: 'Link', linkType: 'Entry', id: 'a-1' } });
+    assert.deepEqual(p1.data.category, { sys: { type: 'Link', linkType: 'Entry', id: 'c-1' } });
+  });
+
+  it('rewrites arrays of refs to arrays of Entry Links, dropping _key', async () => {
+    await pullSanity({ output: tmpDir, inputContent: M4_FIXTURE });
+    const p1 = fs.readFileSync(path.join(tmpDir, 'data', 'entries.ndjson'), 'utf-8')
+      .trim().split('\n').map(l => JSON.parse(l)).find(e => e.id === 'p-1')!;
+    assert.deepEqual(p1.data.tags, [
+      { sys: { type: 'Link', linkType: 'Entry', id: 't-1' } },
+      { sys: { type: 'Link', linkType: 'Entry', id: 't-2' } },
+    ]);
+  });
+
+  it('adds linkContentType validation to single Link Entry fields based on actual targets', async () => {
+    const result = await pullSanity({ output: tmpDir, inputContent: M4_FIXTURE });
+    const postSchema = result.schemas.find(s => s.id === 'post')!;
+    const author = postSchema.fields.find(f => f.id === 'author')!;
+    assert.equal(author.type, 'Link');
+    assert.equal(author.linkType, 'Entry');
+    assert.ok(author.validations, 'author field should have validations');
+    assert.deepEqual(author.validations![0].linkContentType, ['author']);
+
+    const category = postSchema.fields.find(f => f.id === 'category')!;
+    assert.deepEqual(category.validations![0].linkContentType, ['category']);
+  });
+
+  it('adds linkContentType validation to Array<Link Entry>.items based on actual targets', async () => {
+    const result = await pullSanity({ output: tmpDir, inputContent: M4_FIXTURE });
+    const postSchema = result.schemas.find(s => s.id === 'post')!;
+    const tags = postSchema.fields.find(f => f.id === 'tags')!;
+    assert.equal(tags.type, 'Array');
+    assert.equal(tags.items?.type, 'Link');
+    assert.equal(tags.items?.linkType, 'Entry');
+    assert.deepEqual(tags.items?.validations?.[0]?.linkContentType, ['tag']);
+  });
+
+  it('aggregates distinct target types when one field points at multiple content types', async () => {
+    const mixed = [
+      JSON.stringify({ _id: 'a-1', _type: 'author', _createdAt: 'x', _updatedAt: 'x', _rev: 'r1', name: 'a' }),
+      JSON.stringify({ _id: 'c-1', _type: 'category', _createdAt: 'x', _updatedAt: 'x', _rev: 'r2', title: 'c' }),
+      JSON.stringify({
+        _id: 'p-1', _type: 'post', _createdAt: 'x', _updatedAt: 'x', _rev: 'r3',
+        related: { _type: 'reference', _ref: 'a-1' },
+      }),
+      JSON.stringify({
+        _id: 'p-2', _type: 'post', _createdAt: 'x', _updatedAt: 'x', _rev: 'r4',
+        related: { _type: 'reference', _ref: 'c-1' },
+      }),
+    ].join('\n');
+    const result = await pullSanity({ output: tmpDir, inputContent: mixed });
+    const related = result.schemas.find(s => s.id === 'post')!.fields.find(f => f.id === 'related')!;
+    assert.deepEqual(related.validations![0].linkContentType, ['author', 'category']);
+  });
+
+  it('does NOT add linkContentType validation when refs target ids missing from the dataset', async () => {
+    const orphan = [
+      JSON.stringify({
+        _id: 'p-1', _type: 'post', _createdAt: 'x', _updatedAt: 'x', _rev: 'r1',
+        author: { _type: 'reference', _ref: 'gone' },
+      }),
+    ].join('\n');
+    const result = await pullSanity({ output: tmpDir, inputContent: orphan });
+    const author = result.schemas.find(s => s.id === 'post')!.fields.find(f => f.id === 'author')!;
+    // Still typed as Link Entry; just no linkContentType validation.
+    assert.equal(author.type, 'Link');
+    assert.equal(author.validations, undefined);
+  });
+});
