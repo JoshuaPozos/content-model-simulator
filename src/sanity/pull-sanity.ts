@@ -68,10 +68,11 @@ export async function pullSanity(options: PullSanityOptions): Promise<PullSanity
     throw new Error('pullSanity: either `input` (file path) or `inputContent` (NDJSON string) is required.');
   }
 
-  // 1. Parse NDJSON
+  // 1. Parse NDJSON — request RichText for Portable Text so the output is
+  //    Contentful-shaped (rather than the legacy HTML string).
   const result = inputContent !== undefined
-    ? parseSanityString(inputContent, { includeDrafts, includeAssets })
-    : parseSanity(input as string, { includeDrafts, includeAssets });
+    ? parseSanityString(inputContent, { includeDrafts, includeAssets, portableText: 'richtext' })
+    : parseSanity(input as string, { includeDrafts, includeAssets, portableText: 'richtext' });
 
   const { documents, assets } = result;
   const sourceLabel = source || input || '<inline>';

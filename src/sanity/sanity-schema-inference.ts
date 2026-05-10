@@ -162,6 +162,7 @@ type ValueShape =
   | 'boolean'
   | 'reference' // { _type: 'reference', _ref }
   | 'image'     // { _type: 'image', asset }
+  | 'richtext'  // { nodeType: 'document', content: [...] }
   | 'object'    // any other plain object
   | 'array-ref'
   | 'array-asset'
@@ -193,6 +194,7 @@ function detectShape(v: unknown): ValueShape | 'unknown' {
     const obj = v as Record<string, unknown>;
     if (obj._type === 'reference' && typeof obj._ref === 'string') return 'reference';
     if (obj._type === 'image' && obj.asset && typeof obj.asset === 'object') return 'image';
+    if (obj.nodeType === 'document' && Array.isArray(obj.content)) return 'richtext';
     return 'object';
   }
   return 'unknown';
@@ -234,7 +236,7 @@ function inferType(
 function shapeBias(s: ValueShape | 'unknown'): number {
   const order: Array<ValueShape | 'unknown'> = [
     'datetime', 'number', 'integer', 'boolean', 'text', 'symbol',
-    'reference', 'image',
+    'reference', 'image', 'richtext',
     'array-ref', 'array-asset', 'array-text', 'array-symbol', 'array-object', 'array-empty',
     'object', 'unknown',
   ];
@@ -255,6 +257,7 @@ function mapShape(
     case 'boolean': return { type: 'Boolean', conflict };
     case 'reference': return { type: 'Link', linkType: 'Entry', conflict };
     case 'image': return { type: 'Link', linkType: 'Asset', conflict };
+    case 'richtext': return { type: 'RichText', conflict };
     case 'object': return { type: 'Object', conflict };
     case 'array-ref': return { type: 'Array', items: { type: 'Link', linkType: 'Entry' }, conflict };
     case 'array-asset': return { type: 'Array', items: { type: 'Link', linkType: 'Asset' }, conflict };
