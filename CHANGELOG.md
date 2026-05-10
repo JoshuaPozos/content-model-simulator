@@ -2,6 +2,11 @@
 
 All notable changes to `content-model-simulator` are documented here.
 
+## [Unreleased]
+
+### Changed
+- **README and `example-wp-pull/` README** now explicitly request real-world WordPress WXR exports (especially with ACF, Polylang/WPML, WooCommerce, or custom Gutenberg blocks) for dogfooding `pull-wordpress` against production shapes. Synthetic fixtures only go so far — known edge cases (ACF repeaters / flexible content / post-object refs, real translation grouping, custom post types, WooCommerce taxonomies) are unlikely to surface without real data. Anonymized exports welcome.
+
 ## [0.6.1] — 2026-05-10
 
 ### Added
