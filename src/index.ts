@@ -109,6 +109,8 @@ export { readWXR, parseWXR, parseWXRString, stripGutenbergComments } from './wor
 export type { WXRReadOptions, WXRSite, WXRResult } from './wordpress/wxr-reader.js';
 export { analyzeWXR, generateScaffold, scaffoldFromWXR } from './wordpress/wxr-scaffold.js';
 export type { ScaffoldAnalysis, AnalyzedContentType, AnalyzedField, ScaffoldOptions, ScaffoldOutput } from './wordpress/wxr-scaffold.js';
+export { pullWordpress } from './wordpress/pull-wordpress.js';
+export type { PullWordpressOptions, PullWordpressResult } from './wordpress/pull-wordpress.js';
 
 // ── Shared (source-agnostic pull plumbing) ──────────────────────
 export { inferSchemas } from './shared/schema-inference.js';
