@@ -4,6 +4,7 @@
  * Usage:
  *   cms-sim --schemas <dir> [options]        Simulate locally
  *   cms-sim pull --space-id=XXX [options]    Download from Contentful
+ *   cms-sim pull-sanity --input=<file> [opt] Convert a Sanity NDJSON export to the same shape as `pull`
  *   cms-sim --help
  */
 
@@ -182,6 +183,7 @@ ${c.cyan}COMMANDS:${c.reset}
   cms-sim scaffold [options]     ${c.dim}Generate schemas + transforms from a WordPress XML export${c.reset}
   cms-sim from-migrations [opts] ${c.dim}Convert contentful-migration scripts → cms-sim schemas${c.reset}
   cms-sim pull [options]         ${c.dim}Download content model from Contentful${c.reset}
+  cms-sim pull-sanity [options]  ${c.dim}Convert a Sanity NDJSON export to the same shape as ${c.bold}pull${c.reset}${c.dim} (offline)${c.reset}
   cms-sim diff --old=A --new=B   ${c.dim}Compare two schema directories${c.reset}
   cms-sim validate [options]     ${c.dim}Validate schemas + data (no HTML output)${c.reset}
 
@@ -908,6 +910,150 @@ async function pullMain(argv: string[]): Promise<void> {
   console.log(`\n${c.cyan}Next steps:${c.reset}`);
   const outBase = args.output.replace(/\/+$/, '');
   if (result.documents) {
+    console.log(`  cms-sim --schemas=${outBase}/schemas/ --input=${outBase}/data/entries.ndjson --open`);
+  } else {
+    console.log(`  cms-sim --schemas=${outBase}/schemas/ --open`);
+  }
+  console.log('');
+}
+
+// ── pull-sanity sub-command ──────────────────────────────────────
+
+function showPullSanityHelp(): void {
+  console.log(`
+${c.bold}Content Model Simulator — Pull Sanity${c.reset}
+Convert a Sanity dataset NDJSON export into the same on-disk shape that
+${c.bold}cms-sim pull${c.reset} produces (Contentful-flavored). The result drops into
+${c.bold}cms-sim simulate${c.reset}, ${c.bold}cms-sim to-import${c.reset}, and ${c.bold}cms-sim diff${c.reset} unchanged.
+
+${c.cyan}USAGE:${c.reset}
+  cms-sim pull-sanity --input=<file> [options]
+
+${c.cyan}REQUIRED:${c.reset}
+  --input=<file>          Path to the Sanity NDJSON export (produced by ${c.bold}sanity dataset export${c.reset})
+
+${c.cyan}OPTIONS:${c.reset}
+  --output=<dir>          Output directory (default: ./sanity-export)
+  --default-locale=<code> Locale tag assigned to every entry (default: en-US)
+  --include-drafts        Include documents whose _id starts with ${c.bold}drafts.${c.reset} (default: off)
+  --include-assets        Emit ${c.bold}sanity.imageAsset${c.reset} docs as entries too (default: kept separately)
+  --source=<label>        Label written to contentful-space.json (default: --input value)
+  --verbose, -v           Print progress
+  --help, -h              Show this help
+
+${c.cyan}OUTPUT (mirrors ${c.bold}cms-sim pull${c.reset}):${c.reset}
+  <output>/
+    schemas/              ${c.dim}One .js per Sanity _type, with fields inferred from real documents${c.reset}
+    contentful-space.json ${c.dim}{ baseLocale, locales[], pulledAt, source, sourceFormat: 'sanity-ndjson' }${c.reset}
+    data/entries.ndjson   ${c.dim}One JSON per line — { contentType, id, locale, path?, data }${c.reset}
+
+${c.cyan}EXAMPLES:${c.reset}
+  ${c.dim}# Generate an NDJSON export from Sanity, then pull it into cms-sim shape${c.reset}
+  sanity dataset export production export.ndjson
+  cms-sim pull-sanity --input=export.ndjson --output=pulled-sanity/
+
+  ${c.dim}# Simulate using the pulled output, same as with Contentful pull${c.reset}
+  cms-sim --schemas=pulled-sanity/schemas/ --input=pulled-sanity/data/entries.ndjson --open
+
+${c.yellow}Status (v0.6.0 in progress):${c.reset} M1 (output contract) and M2 (schema inference) shipped.
+${c.dim}                            Still ahead: M4 refs/edges, M5 Portable Text → RichText,${c.reset}
+${c.dim}                            M6 asset Link resolution, M7 multi-locale detection.${c.reset}
+`);
+}
+
+interface PullSanityArgs {
+  input: string | null;
+  output: string;
+  defaultLocale: string;
+  includeDrafts: boolean;
+  includeAssets: boolean;
+  source: string | null;
+  verbose: boolean;
+  help: boolean;
+}
+
+async function pullSanityMain(argv: string[]): Promise<void> {
+  const args: PullSanityArgs = {
+    input: null,
+    output: './sanity-export',
+    defaultLocale: 'en-US',
+    includeDrafts: false,
+    includeAssets: false,
+    source: null,
+    verbose: false,
+    help: false,
+  };
+
+  for (const arg of argv) {
+    if (arg === '--help' || arg === '-h') { args.help = true; continue; }
+    if (arg === '--verbose' || arg === '-v') { args.verbose = true; continue; }
+    if (arg === '--include-drafts') { args.includeDrafts = true; continue; }
+    if (arg === '--include-assets') { args.includeAssets = true; continue; }
+
+    const eq = arg.indexOf('=');
+    if (eq === -1) continue;
+    const key = arg.startsWith('--') ? arg.substring(2, eq) : arg.substring(0, eq);
+    const val = arg.substring(eq + 1);
+
+    switch (key) {
+      case 'input': args.input = val; break;
+      case 'output': args.output = val; break;
+      case 'default-locale': args.defaultLocale = val; break;
+      case 'source': args.source = val; break;
+    }
+  }
+
+  if (args.help) { showPullSanityHelp(); process.exit(0); }
+
+  if (!args.input) {
+    console.error(`${c.red}Error:${c.reset} --input=<file> is required (path to a Sanity NDJSON export).`);
+    console.error(`Run ${c.bold}cms-sim pull-sanity --help${c.reset} for usage.`);
+    process.exit(1);
+  }
+
+  const inputPath = resolve(args.input);
+  if (!existsSync(inputPath)) {
+    console.error(`${c.red}Error:${c.reset} Input file not found: ${inputPath}`);
+    process.exit(1);
+  }
+
+  const outputDir = resolve(args.output);
+
+  console.log(`\n${c.cyan}${'═'.repeat(68)}${c.reset}`);
+  console.log(`${c.bold}Content Model Simulator — Pull Sanity${c.reset}`);
+  console.log(`${c.cyan}${'═'.repeat(68)}${c.reset}\n`);
+  console.log(`${c.dim}Reading Sanity NDJSON export (offline)…${c.reset}\n`);
+
+  const { pullSanity } = await import('./sanity/pull-sanity.js');
+
+  const result = await pullSanity({
+    input: inputPath,
+    output: outputDir,
+    defaultLocale: args.defaultLocale,
+    includeDrafts: args.includeDrafts,
+    includeAssets: args.includeAssets,
+    source: args.source || undefined,
+    verbose: args.verbose,
+  });
+
+  console.log(`${c.green}✓${c.reset} ${c.bold}${result.schemas.length}${c.reset} content type(s) detected`);
+  console.log(`${c.green}✓${c.reset} ${c.bold}${result.documents.length}${c.reset} entry/entries written`);
+  console.log(`${c.green}✓${c.reset} ${c.bold}${result.assets.length}${c.reset} asset(s) detected (kept in memory; not downloaded yet)`);
+
+  console.log(`\n${c.cyan}${'─'.repeat(68)}${c.reset}`);
+  console.log(`${c.bold}Output:${c.reset} ${outputDir}`);
+  console.log(`${c.dim}  schemas/              → ${result.schemas.length} content type definitions (fields inferred from samples)${c.reset}`);
+  if (result.warnings.length > 0) {
+    console.log(`${c.yellow}  ⚠ ${result.warnings.length} inference warning(s)${c.reset}${c.dim} — re-run with --verbose to see them${c.reset}`);
+  }
+  console.log(`${c.dim}  contentful-space.json  → locale + source metadata${c.reset}`);
+  if (result.documents.length > 0) {
+    console.log(`${c.dim}  data/entries.ndjson   → ${result.documents.length} entry-locale documents${c.reset}`);
+  }
+
+  console.log(`\n${c.cyan}Next steps:${c.reset}`);
+  const outBase = args.output.replace(/\/+$/, '');
+  if (result.documents.length > 0) {
     console.log(`  cms-sim --schemas=${outBase}/schemas/ --input=${outBase}/data/entries.ndjson --open`);
   } else {
     console.log(`  cms-sim --schemas=${outBase}/schemas/ --open`);
@@ -1821,6 +1967,7 @@ ${c.cyan}Next steps:${c.reset}
 // ── Entry point ──────────────────────────────────────────────────
 const rawArgs = process.argv.slice(2);
 const subCommand = rawArgs[0] === 'pull' ? 'pull'
+  : rawArgs[0] === 'pull-sanity' ? 'pull-sanity'
   : rawArgs[0] === 'diff' ? 'diff'
   : rawArgs[0] === 'validate' ? 'validate'
   : rawArgs[0] === 'init' ? 'init'
@@ -1831,6 +1978,12 @@ const subCommand = rawArgs[0] === 'pull' ? 'pull'
 
 if (subCommand === 'pull') {
   pullMain(rawArgs.slice(1)).catch(err => {
+    console.error(`${c.red}${c.bold}Fatal error:${c.reset} ${err.message}`);
+    if (process.env.DEBUG) console.error(err.stack);
+    process.exit(1);
+  });
+} else if (subCommand === 'pull-sanity') {
+  pullSanityMain(rawArgs.slice(1)).catch(err => {
     console.error(`${c.red}${c.bold}Fatal error:${c.reset} ${err.message}`);
     if (process.env.DEBUG) console.error(err.stack);
     process.exit(1);

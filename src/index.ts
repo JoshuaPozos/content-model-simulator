@@ -113,3 +113,15 @@ export type { ScaffoldAnalysis, AnalyzedContentType, AnalyzedField, ScaffoldOpti
 // ── Sanity ───────────────────────────────────────────────────────
 export { readSanity, parseSanity, parseSanityString, portableTextToHTML, isSanityNDJSON } from './sanity/sanity-reader.js';
 export type { SanityReadOptions, SanityImageAsset, SanityResult } from './sanity/sanity-reader.js';
+export { portableTextToRichText, isPortableText } from './sanity/portable-text-to-richtext.js';
+export type { RichTextWarning, RichTextResult } from './sanity/portable-text-to-richtext.js';
+export { pullSanity } from './sanity/pull-sanity.js';
+export type { PullSanityOptions, PullSanityResult } from './sanity/pull-sanity.js';
+export { inferSchemas as inferSanitySchemas } from './sanity/sanity-schema-inference.js';
+export type { InferenceWarning as SanityInferenceWarning, InferenceResult as SanityInferenceResult, InferenceOptions as SanityInferenceOptions } from './sanity/sanity-schema-inference.js';
+export { mapRefsToContentful, mapDocumentRefs } from './sanity/sanity-ref-mapper.js';
+export type { RefMapResult } from './sanity/sanity-ref-mapper.js';
+export { buildAssetUrlMap, mapImageRefsToLinks, mapDocumentAssets, toAssetMetadata } from './sanity/sanity-asset-mapper.js';
+export type { AssetMapResult, PullSanityAssetMeta } from './sanity/sanity-asset-mapper.js';
+export { detectLocales, expandDocumentsByLocale } from './sanity/sanity-locale-expander.js';
+export type { LocaleDetectionResult, ExpandOptions as LocaleExpandOptions } from './sanity/sanity-locale-expander.js';

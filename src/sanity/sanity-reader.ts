@@ -17,6 +17,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { Document } from '../types.js';
+import { portableTextToRichText } from './portable-text-to-richtext.js';
 
 // ── Types ────────────────────────────────────────────────────────
 
@@ -27,6 +28,11 @@ export interface SanityReadOptions {
   includeSystemTypes?: boolean;
   /** Include `sanity.imageAsset` documents as regular documents. Defaults to false. */
   includeAssets?: boolean;
+  /** How to handle Portable Text arrays embedded in field values:
+   *  - `'html'` (default): collapse to an HTML string via `portableTextToHTML`.
+   *  - `'richtext'`: emit a Contentful RichText document via `portableTextToRichText`.
+   *  - `'raw'`: leave the array of PT blocks untouched. */
+  portableText?: 'html' | 'richtext' | 'raw';
 }
 
 export interface SanityImageAsset {
@@ -103,7 +109,7 @@ export function parseSanity(filePath: string, options: SanityReadOptions = {}): 
  * Parse a Sanity NDJSON string directly (useful for testing without file I/O).
  */
 export function parseSanityString(ndjson: string, options: SanityReadOptions = {}): SanityResult {
-  const { includeDrafts = false, includeSystemTypes = false, includeAssets = false } = options;
+  const { includeDrafts = false, includeSystemTypes = false, includeAssets = false, portableText = 'html' } = options;
 
   const documents: Document[] = [];
   const assets: SanityImageAsset[] = [];
@@ -139,7 +145,7 @@ export function parseSanityString(ndjson: string, options: SanityReadOptions = {
     const data: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(raw)) {
       if (SYSTEM_FIELDS.has(key)) continue;
-      data[key] = normalizeField(value);
+      data[key] = normalizeField(value, portableText);
     }
 
     // Extract slug for path
@@ -160,17 +166,27 @@ export function parseSanityString(ndjson: string, options: SanityReadOptions = {
 
 /**
  * Recursively normalize Sanity field values to plain data.
+ *
+ * The `ptMode` argument controls how Portable Text arrays are emitted:
+ *   - `'html'`     → HTML string via `portableTextToHTML` (legacy default).
+ *   - `'richtext'` → Contentful RichText document via `portableTextToRichText`.
+ *   - `'raw'`      → leave PT blocks untouched.
  */
-function normalizeField(value: unknown): unknown {
+function normalizeField(value: unknown, ptMode: 'html' | 'richtext' | 'raw' = 'html'): unknown {
   if (value === null || value === undefined) return value;
   if (typeof value !== 'object') return value;
 
   if (Array.isArray(value)) {
     // Check if this is an array of Portable Text blocks
     if (isPortableTextArray(value)) {
+      if (ptMode === 'richtext') {
+        const { document } = portableTextToRichText(value);
+        return document;
+      }
+      if (ptMode === 'raw') return value;
       return portableTextToHTML(value);
     }
-    return value.map(normalizeField);
+    return value.map(v => normalizeField(v, ptMode));
   }
 
   const obj = value as Record<string, unknown>;
@@ -195,7 +211,7 @@ function normalizeField(value: unknown): unknown {
     const result: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(obj)) {
       if (key === '_type') continue;
-      result[key] = normalizeField(val);
+      result[key] = normalizeField(val, ptMode);
     }
     return result;
   }
@@ -203,8 +219,13 @@ function normalizeField(value: unknown): unknown {
   // Generic object without _type that has locale keys (en/es pattern)
   // These are NOT normalized here — they stay as objects for transforms
 
-  // Portable Text block → convert to HTML
+  // Portable Text block → convert to HTML / RichText / leave raw
   if (obj._type === 'block' && Array.isArray(obj.children)) {
+    if (ptMode === 'richtext') {
+      const { document } = portableTextToRichText([obj]);
+      return document;
+    }
+    if (ptMode === 'raw') return obj;
     return portableTextToHTML([obj]);
   }
 
@@ -212,7 +233,7 @@ function normalizeField(value: unknown): unknown {
   const result: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(obj)) {
     if (key === '_key') continue; // Strip internal keys
-    result[key] = normalizeField(val);
+    result[key] = normalizeField(val, ptMode);
   }
   return result;
 }
