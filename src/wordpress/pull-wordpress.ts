@@ -200,18 +200,30 @@ export async function pullWordpress(options: PullWordpressOptions): Promise<Pull
   //     is uniform HTML → RichText regardless of editor.
   const bodyMappedDocs = mapWordpressBodies(refMappedDocs);
 
-  // 7. Tag every doc with a locale (the WXR doesn't carry per-doc locales by
-  //    default; locale plugins like Polylang land in a follow-up commit).
+  // 7. Tag every doc with a locale. When Polylang is in play, `parseWXR`
+  //    has already set `doc.locale` to the per-item language slug (via the
+  //    `language` taxonomy on the item); otherwise we fall back to the
+  //    effective base locale (channel `<language>` or user override).
+  //    `--force-locale` is an explicit override: it wins over Polylang.
   const localizedDocs: Document[] = bodyMappedDocs.map(d => ({
     ...d,
-    locale: d.locale || effectiveBaseLocale,
+    locale: forceLocale || d.locale || effectiveBaseLocale,
   }));
 
-  // 6. Multi-locale detection (no-op for plain WP — the shared detector only
-  //    fires when field values are locale-shaped objects, which Polylang
-  //    doesn't produce by default).
+  // 8. Multi-locale detection has two sources for WP:
+  //    (a) the shared value-shape detector — only fires when fields are
+  //        `{en, es}`-shaped, which standard WP doesn't produce
+  //    (b) per-document locale tags (set above from the Polylang
+  //        `language` taxonomy) — collect those distinct slugs
   const { locales: detectedLocales, localizedFields } = detectLocales(localizedDocs);
-  const effectiveLocales = detectedLocales.length > 0 ? detectedLocales : [effectiveBaseLocale];
+  const docLocales = new Set<string>();
+  for (const d of localizedDocs) {
+    if (d.locale) docLocales.add(d.locale);
+  }
+  const allLocales = new Set<string>([...detectedLocales, ...docLocales]);
+  const effectiveLocales = allLocales.size > 0
+    ? [...allLocales].sort()
+    : [effectiveBaseLocale];
   const expandedDocs = expandDocumentsByLocale(
     localizedDocs,
     effectiveLocales,

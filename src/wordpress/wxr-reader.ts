@@ -134,12 +134,16 @@ function parseItem(xml: string, locale: string): Document {
   const postId = extractTag(xml, 'wp:post_id');
   const attachmentUrl = extractTag(xml, 'wp:attachment_url');
 
-  const { categories, tags } = extractInlineTerms(xml);
+  const { categories, tags, languages } = extractInlineTerms(xml);
   const meta = extractPostMeta(xml);
 
   // Strip Gutenberg block comments from content
   const body = stripGutenbergComments(rawContent);
   const excerpt = stripGutenbergComments(rawExcerpt);
+
+  // Per-item locale: when the item is tagged with a Polylang `language`
+  // term, use it; otherwise fall back to the channel-level `locale`.
+  const effectiveLocale = languages[0] || locale;
 
   const data: Record<string, unknown> = {
     title,
@@ -164,7 +168,7 @@ function parseItem(xml: string, locale: string): Document {
   return {
     id: postId || undefined,
     contentType: postType,
-    locale,
+    locale: effectiveLocale,
     path: slug ? `/${slug}` : undefined,
     data,
   };
@@ -317,7 +321,7 @@ function decodeCDATA(text: string): string {
 
 /** Extract inline <category> elements assigned to a post. */
 /**
- * Extract inline category and post_tag references from a `<item>` block.
+ * Extract inline category, post_tag, and language references from a `<item>` block.
  *
  * Emits the term **slug** (the `nicename` attribute), not the human-readable
  * name (the CDATA content). The slug is WordPress's canonical identifier for
@@ -325,17 +329,24 @@ function decodeCDATA(text: string): string {
  * `cms-sim pull-wordpress` (and any downstream tool) should resolve against.
  * The human-readable name remains available on the matching `<wp:category>` /
  * `<wp:term>` block (which is parsed separately).
+ *
+ * `languages` collects entries from the Polylang `language` taxonomy
+ * (`<category domain="language" nicename="…">`); `pull-wordpress` reads the
+ * first entry as the document's per-doc locale tag, falling back to the
+ * channel `<language>` when absent.
  */
-function extractInlineTerms(xml: string): { categories: string[]; tags: string[] } {
+function extractInlineTerms(xml: string): { categories: string[]; tags: string[]; languages: string[] } {
   const categories: string[] = [];
   const tags: string[] = [];
+  const languages: string[] = [];
   const re = /<category\s+domain="([^"]+)"\s+nicename="([^"]*)"><!\[CDATA\[(.*?)\]\]><\/category>/g;
   let m;
   while ((m = re.exec(xml)) !== null) {
     if (m[1] === 'category') categories.push(m[2]);
     else if (m[1] === 'post_tag') tags.push(m[2]);
+    else if (m[1] === 'language') languages.push(m[2]);
   }
-  return { categories, tags };
+  return { categories, tags, languages };
 }
 
 /**

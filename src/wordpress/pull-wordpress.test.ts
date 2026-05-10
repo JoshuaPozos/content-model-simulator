@@ -370,3 +370,85 @@ describe('pullWordpress — assets (commit 4)', () => {
     assert.equal(result.assets[0].id, 'wp_55');
   });
 });
+
+// ── commit 6: Polylang multi-locale detection ────────────────────
+
+const WXR_WITH_POLYLANG = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"
+  xmlns:content="http://purl.org/rss/1.0/modules/content/"
+  xmlns:dc="http://purl.org/dc/elements/1.1/"
+  xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/"
+  xmlns:wp="http://wordpress.org/export/1.2/">
+  <channel>
+    <title>Bilingual Site</title>
+    <link>https://example.com</link>
+    <language>en</language>
+    <item>
+      <title>Hello</title>
+      <wp:post_id>100</wp:post_id>
+      <wp:post_date_gmt>2024-01-01 12:00:00</wp:post_date_gmt>
+      <wp:post_name>hello</wp:post_name>
+      <wp:status>publish</wp:status>
+      <wp:post_type>post</wp:post_type>
+      <content:encoded><![CDATA[<p>Hi</p>]]></content:encoded>
+      <excerpt:encoded><![CDATA[]]></excerpt:encoded>
+      <category domain="language" nicename="en"><![CDATA[English]]></category>
+    </item>
+    <item>
+      <title>Bonjour</title>
+      <wp:post_id>101</wp:post_id>
+      <wp:post_date_gmt>2024-01-02 12:00:00</wp:post_date_gmt>
+      <wp:post_name>bonjour</wp:post_name>
+      <wp:status>publish</wp:status>
+      <wp:post_type>post</wp:post_type>
+      <content:encoded><![CDATA[<p>Salut</p>]]></content:encoded>
+      <excerpt:encoded><![CDATA[]]></excerpt:encoded>
+      <category domain="language" nicename="fr"><![CDATA[Français]]></category>
+    </item>
+    <item>
+      <title>Hola</title>
+      <wp:post_id>102</wp:post_id>
+      <wp:post_date_gmt>2024-01-03 12:00:00</wp:post_date_gmt>
+      <wp:post_name>hola</wp:post_name>
+      <wp:status>publish</wp:status>
+      <wp:post_type>post</wp:post_type>
+      <content:encoded><![CDATA[<p>Hola</p>]]></content:encoded>
+      <excerpt:encoded><![CDATA[]]></excerpt:encoded>
+      <category domain="language" nicename="es"><![CDATA[Español]]></category>
+    </item>
+  </channel>
+</rss>`;
+
+describe('pullWordpress — Polylang multi-locale (commit 6)', () => {
+  it('tags each post with its per-item language slug from the Polylang `language` taxonomy', async () => {
+    await pullWordpress({ output: tmpDir, inputContent: WXR_WITH_POLYLANG });
+    const lines = fs
+      .readFileSync(path.join(tmpDir, 'data', 'entries.ndjson'), 'utf-8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l));
+    const byId = Object.fromEntries(lines.map(e => [e.id, e.locale]));
+    assert.equal(byId.wp_100, 'en');
+    assert.equal(byId.wp_101, 'fr');
+    assert.equal(byId.wp_102, 'es');
+  });
+
+  it('reports all distinct locales in contentful-space.json', async () => {
+    await pullWordpress({ output: tmpDir, inputContent: WXR_WITH_POLYLANG });
+    const cfg = JSON.parse(fs.readFileSync(path.join(tmpDir, 'contentful-space.json'), 'utf-8'));
+    assert.deepEqual(cfg.locales, ['en', 'es', 'fr']);
+  });
+
+  it('honors --force-locale even when Polylang tags are present (escape hatch)', async () => {
+    await pullWordpress({ output: tmpDir, inputContent: WXR_WITH_POLYLANG, forceLocale: 'en-US' });
+    const cfg = JSON.parse(fs.readFileSync(path.join(tmpDir, 'contentful-space.json'), 'utf-8'));
+    assert.equal(cfg.baseLocale, 'en-US');
+    // forceLocale wins at the channel parse step — every doc gets 'en-US'.
+    const lines = fs
+      .readFileSync(path.join(tmpDir, 'data', 'entries.ndjson'), 'utf-8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l));
+    for (const e of lines) assert.equal(e.locale, 'en-US');
+  });
+});

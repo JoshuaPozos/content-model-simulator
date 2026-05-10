@@ -83,6 +83,22 @@ export function expandDocumentsByLocale(
     const ctLocalized = localizedFields.get(d.contentType) || new Set<string>();
     const data = (d.data || {}) as Record<string, unknown>;
 
+    // Decide per-doc whether to fan out across all locales:
+    //  - Sanity-style: this doc has at least one field with a `{en, es}`
+    //    shape → fan out, picking each locale's value
+    //  - WordPress+Polylang-style: this doc has no locale-shaped values but
+    //    carries a per-doc locale tag → emit a single variant tagged with
+    //    its own locale (don't duplicate content across locales)
+    const hasLocaleShapedValue = [...ctLocalized].some(fieldId => {
+      const v = data[fieldId];
+      return v !== undefined && localeShapeKeys(v);
+    });
+
+    if (!hasLocaleShapedValue) {
+      out.push({ ...d, locale: d.locale || baseLocale });
+      continue;
+    }
+
     for (const locale of locales) {
       const next: Record<string, unknown> = {};
       for (const [fieldId, value] of Object.entries(data)) {
