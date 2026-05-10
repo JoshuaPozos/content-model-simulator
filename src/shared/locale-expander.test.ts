@@ -1,5 +1,8 @@
 /**
- * Tests for src/sanity/sanity-locale-expander.js — v0.6.0 M7.
+ * Tests for src/shared/locale-expander.js — v0.6.0 M7 (originally
+ * sanity-only; promoted to shared/ in v0.6.1 alongside the WordPress
+ * adapter). The detector is source-agnostic — it only inspects field-
+ * value shape, not the surrounding document's content type.
  *
  * Locale detection rules + the expand-by-locale fan-out behaviour.
  * Covers: positive detection (en, es, pt-BR), negative detection (Link
@@ -11,7 +14,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { detectLocales, expandDocumentsByLocale } from './sanity-locale-expander.js';
+import { detectLocales, expandDocumentsByLocale } from './locale-expander.js';
 import type { Document } from '../types.js';
 
 function doc(id: string, ct: string, data: Record<string, unknown>): Document {

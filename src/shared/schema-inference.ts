@@ -1,11 +1,17 @@
 /**
- * Content Model Simulator — Sanity Schema Inference (v0.6.0 M2)
+ * Content Model Simulator — Schema Inference (v0.6.0 M2 → shared in v0.6.1)
  *
- * Given a set of documents grouped by Sanity `_type`, infer a
+ * Given a set of documents grouped by content type, infer a
  * Contentful-shaped `ContentTypeDefinition` for each: walks each
  * field across all sampled docs, classifies the value shape, and
  * maps it to a Contentful field type (Symbol / Text / Integer /
- * Number / Boolean / Date / Object / Link / Array<...>).
+ * Number / Boolean / Date / Object / RichText / Link / Array<...>).
+ *
+ * Source-agnostic: detection recognizes both Sanity-shaped values
+ * (`{_type: 'reference'}`, `{_type: 'image'}`) and Contentful-shaped
+ * sys-Link values (`{sys: {type: 'Link', linkType: 'Entry'/'Asset'}}`),
+ * so it works for both `pull-sanity` and `pull-wordpress` after the
+ * source-specific mappers have rewritten refs/assets.
  *
  * Zero-dependency. Read-only over the documents.
  *

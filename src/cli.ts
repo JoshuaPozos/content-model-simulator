@@ -184,6 +184,7 @@ ${c.cyan}COMMANDS:${c.reset}
   cms-sim from-migrations [opts] ${c.dim}Convert contentful-migration scripts → cms-sim schemas${c.reset}
   cms-sim pull [options]         ${c.dim}Download content model from Contentful${c.reset}
   cms-sim pull-sanity [options]  ${c.dim}Convert a Sanity NDJSON export to the same shape as ${c.bold}pull${c.reset}${c.dim} (offline)${c.reset}
+  cms-sim pull-wordpress [opts]  ${c.dim}Convert a WordPress WXR export to the same shape as ${c.bold}pull${c.reset}${c.dim} (offline)${c.reset}
   cms-sim diff --old=A --new=B   ${c.dim}Compare two schema directories${c.reset}
   cms-sim validate [options]     ${c.dim}Validate schemas + data (no HTML output)${c.reset}
 
@@ -1047,6 +1048,158 @@ async function pullSanityMain(argv: string[]): Promise<void> {
     console.log(`${c.yellow}  ⚠ ${result.warnings.length} inference warning(s)${c.reset}${c.dim} — re-run with --verbose to see them${c.reset}`);
   }
   console.log(`${c.dim}  contentful-space.json  → locale + source metadata${c.reset}`);
+  if (result.documents.length > 0) {
+    console.log(`${c.dim}  data/entries.ndjson   → ${result.documents.length} entry-locale documents${c.reset}`);
+  }
+
+  console.log(`\n${c.cyan}Next steps:${c.reset}`);
+  const outBase = args.output.replace(/\/+$/, '');
+  if (result.documents.length > 0) {
+    console.log(`  cms-sim --schemas=${outBase}/schemas/ --input=${outBase}/data/entries.ndjson --open`);
+  } else {
+    console.log(`  cms-sim --schemas=${outBase}/schemas/ --open`);
+  }
+  console.log('');
+}
+
+// ── pull-wordpress sub-command ───────────────────────────────────
+
+function showPullWordpressHelp(): void {
+  console.log(`
+${c.bold}Content Model Simulator — Pull WordPress${c.reset}
+Convert a WordPress WXR XML export into the same on-disk shape that
+${c.bold}cms-sim pull${c.reset} produces (Contentful-flavored). The result drops into
+${c.bold}cms-sim simulate${c.reset}, ${c.bold}cms-sim to-import${c.reset}, and ${c.bold}cms-sim diff${c.reset} unchanged.
+
+${c.cyan}USAGE:${c.reset}
+  cms-sim pull-wordpress --input=<file.xml> [options]
+
+${c.cyan}REQUIRED:${c.reset}
+  --input=<file>          Path to the WordPress WXR XML export
+                          (Tools → Export → All content in wp-admin)
+
+${c.cyan}OPTIONS:${c.reset}
+  --output=<dir>          Output directory (default: ./wordpress-export)
+  --default-locale=<code> Override the language detected from the WXR <language> tag
+  --force-locale=<code>   Force-tag every entry with this locale (ignore WXR)
+  --include-attachments   Emit attachment posts as entries (default: filtered;
+                          commit 4 will reshape them into assets/assets.json)
+  --skip-types=<csv>      Additional post_types to skip (merged with defaults:
+                          nav_menu_item, wp_navigation, wp_template, …)
+  --source=<label>        Label written to contentful-space.json
+  --verbose, -v           Print progress + inference warnings
+  --help, -h              Show this help
+
+${c.cyan}OUTPUT (mirrors ${c.bold}cms-sim pull${c.reset}):${c.reset}
+  <output>/
+    schemas/              ${c.dim}One .js per surviving WP content type${c.reset}
+    contentful-space.json ${c.dim}{ baseLocale, locales[], pulledAt, source, sourceFormat: 'wordpress-wxr', site }${c.reset}
+    data/entries.ndjson   ${c.dim}One JSON per line — ids prefixed (wp_42, wp_author_jdoe, wp_category_tech, …)${c.reset}
+
+${c.cyan}EXAMPLES:${c.reset}
+  ${c.dim}# Convert a WordPress export${c.reset}
+  cms-sim pull-wordpress --input=wp-export.xml --output=pulled-wp/
+
+  ${c.dim}# Simulate using the pulled output${c.reset}
+  cms-sim --schemas=pulled-wp/schemas/ --input=pulled-wp/data/entries.ndjson --open
+
+${c.yellow}Status (v0.6.1 in progress):${c.reset} skeleton + output contract.
+${c.dim}                            Still ahead: ref → Link Entry rewriting (taxonomies + author),${c.reset}
+${c.dim}                            attachments → assets/assets.json, Gutenberg/Classic HTML → RichText,${c.reset}
+${c.dim}                            Polylang locale detection.${c.reset}
+`);
+}
+
+interface PullWordpressArgs {
+  input: string | null;
+  output: string;
+  defaultLocale: string | null;
+  forceLocale: string | null;
+  skipTypes: string[];
+  includeAttachments: boolean;
+  source: string | null;
+  verbose: boolean;
+  help: boolean;
+}
+
+async function pullWordpressMain(argv: string[]): Promise<void> {
+  const args: PullWordpressArgs = {
+    input: null,
+    output: './wordpress-export',
+    defaultLocale: null,
+    forceLocale: null,
+    skipTypes: [],
+    includeAttachments: false,
+    source: null,
+    verbose: false,
+    help: false,
+  };
+
+  for (const arg of argv) {
+    if (arg === '--help' || arg === '-h') { args.help = true; continue; }
+    if (arg === '--verbose' || arg === '-v') { args.verbose = true; continue; }
+    if (arg === '--include-attachments') { args.includeAttachments = true; continue; }
+
+    const eq = arg.indexOf('=');
+    if (eq === -1) continue;
+    const key = arg.startsWith('--') ? arg.substring(2, eq) : arg.substring(0, eq);
+    const val = arg.substring(eq + 1);
+
+    switch (key) {
+      case 'input': args.input = val; break;
+      case 'output': args.output = val; break;
+      case 'default-locale': args.defaultLocale = val; break;
+      case 'force-locale': args.forceLocale = val; break;
+      case 'skip-types': args.skipTypes = val.split(',').map(s => s.trim()).filter(Boolean); break;
+      case 'source': args.source = val; break;
+    }
+  }
+
+  if (args.help) { showPullWordpressHelp(); process.exit(0); }
+
+  if (!args.input) {
+    console.error(`${c.red}Error:${c.reset} --input=<file.xml> is required (path to a WordPress WXR export).`);
+    console.error(`Run ${c.bold}cms-sim pull-wordpress --help${c.reset} for usage.`);
+    process.exit(1);
+  }
+
+  const inputPath = resolve(args.input);
+  if (!existsSync(inputPath)) {
+    console.error(`${c.red}Error:${c.reset} Input file not found: ${inputPath}`);
+    process.exit(1);
+  }
+
+  const outputDir = resolve(args.output);
+
+  console.log(`\n${c.cyan}${'═'.repeat(68)}${c.reset}`);
+  console.log(`${c.bold}Content Model Simulator — Pull WordPress${c.reset}`);
+  console.log(`${c.cyan}${'═'.repeat(68)}${c.reset}\n`);
+  console.log(`${c.dim}Reading WordPress WXR export (offline)…${c.reset}\n`);
+
+  const { pullWordpress } = await import('./wordpress/pull-wordpress.js');
+
+  const result = await pullWordpress({
+    input: inputPath,
+    output: outputDir,
+    defaultLocale: args.defaultLocale || undefined,
+    forceLocale: args.forceLocale || undefined,
+    skipTypes: args.skipTypes,
+    includeAttachments: args.includeAttachments,
+    source: args.source || undefined,
+    verbose: args.verbose,
+  });
+
+  console.log(`${c.green}✓${c.reset} ${c.bold}${result.schemas.length}${c.reset} content type(s) detected`);
+  console.log(`${c.green}✓${c.reset} ${c.bold}${result.documents.length}${c.reset} entry/entries written`);
+  console.log(`${c.green}✓${c.reset} Site: ${c.bold}${result.site.title}${c.reset} (${result.site.language})`);
+
+  console.log(`\n${c.cyan}${'─'.repeat(68)}${c.reset}`);
+  console.log(`${c.bold}Output:${c.reset} ${outputDir}`);
+  console.log(`${c.dim}  schemas/              → ${result.schemas.length} content type definitions${c.reset}`);
+  if (result.warnings.length > 0) {
+    console.log(`${c.yellow}  ⚠ ${result.warnings.length} inference warning(s)${c.reset}${c.dim} — re-run with --verbose to see them${c.reset}`);
+  }
+  console.log(`${c.dim}  contentful-space.json  → locale + WP site metadata${c.reset}`);
   if (result.documents.length > 0) {
     console.log(`${c.dim}  data/entries.ndjson   → ${result.documents.length} entry-locale documents${c.reset}`);
   }
@@ -1968,6 +2121,7 @@ ${c.cyan}Next steps:${c.reset}
 const rawArgs = process.argv.slice(2);
 const subCommand = rawArgs[0] === 'pull' ? 'pull'
   : rawArgs[0] === 'pull-sanity' ? 'pull-sanity'
+  : rawArgs[0] === 'pull-wordpress' ? 'pull-wordpress'
   : rawArgs[0] === 'diff' ? 'diff'
   : rawArgs[0] === 'validate' ? 'validate'
   : rawArgs[0] === 'init' ? 'init'
@@ -1984,6 +2138,12 @@ if (subCommand === 'pull') {
   });
 } else if (subCommand === 'pull-sanity') {
   pullSanityMain(rawArgs.slice(1)).catch(err => {
+    console.error(`${c.red}${c.bold}Fatal error:${c.reset} ${err.message}`);
+    if (process.env.DEBUG) console.error(err.stack);
+    process.exit(1);
+  });
+} else if (subCommand === 'pull-wordpress') {
+  pullWordpressMain(rawArgs.slice(1)).catch(err => {
     console.error(`${c.red}${c.bold}Fatal error:${c.reset} ${err.message}`);
     if (process.env.DEBUG) console.error(err.stack);
     process.exit(1);

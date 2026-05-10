@@ -109,6 +109,19 @@ export { readWXR, parseWXR, parseWXRString, stripGutenbergComments } from './wor
 export type { WXRReadOptions, WXRSite, WXRResult } from './wordpress/wxr-reader.js';
 export { analyzeWXR, generateScaffold, scaffoldFromWXR } from './wordpress/wxr-scaffold.js';
 export type { ScaffoldAnalysis, AnalyzedContentType, AnalyzedField, ScaffoldOptions, ScaffoldOutput } from './wordpress/wxr-scaffold.js';
+export { pullWordpress } from './wordpress/pull-wordpress.js';
+export type { PullWordpressOptions, PullWordpressResult } from './wordpress/pull-wordpress.js';
+export { mapWordpressRefs } from './wordpress/wp-ref-mapper.js';
+export type { WordpressRefMapResult } from './wordpress/wp-ref-mapper.js';
+export { mapWordpressAssets } from './wordpress/wp-asset-mapper.js';
+export type { WordpressAssetMeta, WordpressAssetMapResult } from './wordpress/wp-asset-mapper.js';
+export { mapWordpressBodies } from './wordpress/wp-body-mapper.js';
+
+// ── Shared (source-agnostic pull plumbing) ──────────────────────
+export { inferSchemas } from './shared/schema-inference.js';
+export type { InferenceWarning, InferenceResult, InferenceOptions, DocumentSamplesByType } from './shared/schema-inference.js';
+export { detectLocales, expandDocumentsByLocale } from './shared/locale-expander.js';
+export type { LocaleDetectionResult, ExpandOptions as LocaleExpandOptions } from './shared/locale-expander.js';
 
 // ── Sanity ───────────────────────────────────────────────────────
 export { readSanity, parseSanity, parseSanityString, portableTextToHTML, isSanityNDJSON } from './sanity/sanity-reader.js';
@@ -117,11 +130,7 @@ export { portableTextToRichText, isPortableText } from './sanity/portable-text-t
 export type { RichTextWarning, RichTextResult } from './sanity/portable-text-to-richtext.js';
 export { pullSanity } from './sanity/pull-sanity.js';
 export type { PullSanityOptions, PullSanityResult } from './sanity/pull-sanity.js';
-export { inferSchemas as inferSanitySchemas } from './sanity/sanity-schema-inference.js';
-export type { InferenceWarning as SanityInferenceWarning, InferenceResult as SanityInferenceResult, InferenceOptions as SanityInferenceOptions } from './sanity/sanity-schema-inference.js';
 export { mapRefsToContentful, mapDocumentRefs } from './sanity/sanity-ref-mapper.js';
 export type { RefMapResult } from './sanity/sanity-ref-mapper.js';
 export { buildAssetUrlMap, mapImageRefsToLinks, mapDocumentAssets, toAssetMetadata } from './sanity/sanity-asset-mapper.js';
 export type { AssetMapResult, PullSanityAssetMeta } from './sanity/sanity-asset-mapper.js';
-export { detectLocales, expandDocumentsByLocale } from './sanity/sanity-locale-expander.js';
-export type { LocaleDetectionResult, ExpandOptions as LocaleExpandOptions } from './sanity/sanity-locale-expander.js';

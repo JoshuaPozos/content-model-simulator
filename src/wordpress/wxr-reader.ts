@@ -134,12 +134,16 @@ function parseItem(xml: string, locale: string): Document {
   const postId = extractTag(xml, 'wp:post_id');
   const attachmentUrl = extractTag(xml, 'wp:attachment_url');
 
-  const { categories, tags } = extractInlineTerms(xml);
+  const { categories, tags, languages } = extractInlineTerms(xml);
   const meta = extractPostMeta(xml);
 
   // Strip Gutenberg block comments from content
   const body = stripGutenbergComments(rawContent);
   const excerpt = stripGutenbergComments(rawExcerpt);
+
+  // Per-item locale: when the item is tagged with a Polylang `language`
+  // term, use it; otherwise fall back to the channel-level `locale`.
+  const effectiveLocale = languages[0] || locale;
 
   const data: Record<string, unknown> = {
     title,
@@ -164,7 +168,7 @@ function parseItem(xml: string, locale: string): Document {
   return {
     id: postId || undefined,
     contentType: postType,
-    locale,
+    locale: effectiveLocale,
     path: slug ? `/${slug}` : undefined,
     data,
   };
@@ -316,25 +320,66 @@ function decodeCDATA(text: string): string {
 }
 
 /** Extract inline <category> elements assigned to a post. */
-function extractInlineTerms(xml: string): { categories: string[]; tags: string[] } {
+/**
+ * Extract inline category, post_tag, and language references from a `<item>` block.
+ *
+ * Emits the term **slug** (the `nicename` attribute), not the human-readable
+ * name (the CDATA content). The slug is WordPress's canonical identifier for
+ * a taxonomy term, so it's what cross-references in
+ * `cms-sim pull-wordpress` (and any downstream tool) should resolve against.
+ * The human-readable name remains available on the matching `<wp:category>` /
+ * `<wp:term>` block (which is parsed separately).
+ *
+ * `languages` collects entries from the Polylang `language` taxonomy
+ * (`<category domain="language" nicename="…">`); `pull-wordpress` reads the
+ * first entry as the document's per-doc locale tag, falling back to the
+ * channel `<language>` when absent.
+ */
+function extractInlineTerms(xml: string): { categories: string[]; tags: string[]; languages: string[] } {
   const categories: string[] = [];
   const tags: string[] = [];
-  const re = /<category\s+domain="([^"]+)"\s+nicename="[^"]*"><!\[CDATA\[(.*?)\]\]><\/category>/g;
+  const languages: string[] = [];
+  const re = /<category\s+domain="([^"]+)"\s+nicename="([^"]*)"><!\[CDATA\[(.*?)\]\]><\/category>/g;
   let m;
   while ((m = re.exec(xml)) !== null) {
     if (m[1] === 'category') categories.push(m[2]);
     else if (m[1] === 'post_tag') tags.push(m[2]);
+    else if (m[1] === 'language') languages.push(m[2]);
   }
-  return { categories, tags };
+  return { categories, tags, languages };
 }
 
-/** Extract <wp:postmeta> key/value pairs (skips internal _prefixed keys). */
+/**
+ * Internal `_`-prefixed meta keys WordPress uses that downstream tooling
+ * (e.g., `cms-sim pull-wordpress`) needs to read. WordPress prefixes
+ * "internal" meta with `_` by convention — most of it is editor scratch
+ * (`_edit_lock`, `_edit_last`) and should stay filtered, but a few keys
+ * carry user-meaningful data:
+ *
+ *   _thumbnail_id            featured image (attachment post_id)
+ *   _wp_attached_file        attachment's path on disk
+ *   _wp_attachment_metadata  attachment's width/height/sizes serialized
+ *   _wp_page_template        page template slug
+ *
+ * Anything matching this set is included in `data.meta` even though it
+ * starts with `_`.
+ */
+const INCLUDED_INTERNAL_META_KEYS = new Set([
+  '_thumbnail_id',
+  '_wp_attached_file',
+  '_wp_attachment_metadata',
+  '_wp_page_template',
+]);
+
+/** Extract <wp:postmeta> key/value pairs. Filters internal `_`-prefixed
+ *  keys except for the curated set in `INCLUDED_INTERNAL_META_KEYS`. */
 function extractPostMeta(xml: string): Record<string, string> {
   const meta: Record<string, string> = {};
   for (const block of extractBlocks(xml, 'wp:postmeta')) {
     const key = extractTag(block, 'wp:meta_key');
     const value = extractTag(block, 'wp:meta_value');
-    if (key && !key.startsWith('_')) {
+    if (!key) continue;
+    if (!key.startsWith('_') || INCLUDED_INTERNAL_META_KEYS.has(key)) {
       meta[key] = value;
     }
   }

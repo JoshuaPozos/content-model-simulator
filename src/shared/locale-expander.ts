@@ -1,10 +1,15 @@
 /**
- * Content Model Simulator — Sanity Locale Detector + Expander (v0.6.0 M7)
+ * Content Model Simulator — Locale Detector + Expander (v0.6.0 M7 → shared in v0.6.1)
  *
- * Detects locale-shaped values in normalized Sanity documents
+ * Detects locale-shaped values in normalized source documents
  * (`{en: '…', es: '…'}` — a plain object whose keys all match a locale
  * code pattern) and rewrites the corpus so each `Document` carries
  * exactly one locale tag, mirroring what `cms-sim simulate` expects.
+ *
+ * Source-agnostic: only inspects the *value* shape, never the
+ * surrounding document's content type or origin. Works equally well
+ * for Sanity NDJSON exports and WordPress WXR-derived documents (when
+ * a plugin like Polylang stores translations on the same field).
  *
  * Without this pass the schema-inference step classifies localized
  * fields as plain `Object` and the simulator can't merge entries across
@@ -77,6 +82,22 @@ export function expandDocumentsByLocale(
   for (const d of documents) {
     const ctLocalized = localizedFields.get(d.contentType) || new Set<string>();
     const data = (d.data || {}) as Record<string, unknown>;
+
+    // Decide per-doc whether to fan out across all locales:
+    //  - Sanity-style: this doc has at least one field with a `{en, es}`
+    //    shape → fan out, picking each locale's value
+    //  - WordPress+Polylang-style: this doc has no locale-shaped values but
+    //    carries a per-doc locale tag → emit a single variant tagged with
+    //    its own locale (don't duplicate content across locales)
+    const hasLocaleShapedValue = [...ctLocalized].some(fieldId => {
+      const v = data[fieldId];
+      return v !== undefined && localeShapeKeys(v);
+    });
+
+    if (!hasLocaleShapedValue) {
+      out.push({ ...d, locale: d.locale || baseLocale });
+      continue;
+    }
 
     for (const locale of locales) {
       const next: Record<string, unknown> = {};
