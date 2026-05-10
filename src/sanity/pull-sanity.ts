@@ -21,6 +21,7 @@ import type { SanityImageAsset } from './sanity-reader.js';
 import { inferSchemas } from './sanity-schema-inference.js';
 import type { InferenceWarning } from './sanity-schema-inference.js';
 import { mapDocumentRefs } from './sanity-ref-mapper.js';
+import { mapDocumentAssets, toAssetMetadata } from './sanity-asset-mapper.js';
 import type { ContentTypeDefinition, Document } from '../types.js';
 
 // ── Public API ───────────────────────────────────────────────────
@@ -101,6 +102,12 @@ export async function pullSanity(options: PullSanityOptions): Promise<PullSanity
   //    `linkContentType` validation on the inferred Link fields).
   const { documents: refMappedDocs, linkTargets } = mapDocumentRefs(localizedDocs);
 
+  // 4b. Map Sanity image references (`{_type: 'image', asset: {_ref}}`) to
+  //     plain URLs so the simulator's `extractAssets` / `linkAssets` build
+  //     the Link Asset shape during simulation. The assets metadata is
+  //     written to `<output>/assets/assets.json` for downstream tooling.
+  const { documents: assetMappedDocs } = mapDocumentAssets(refMappedDocs, assets);
+
   // 5. Infer schemas from the ORIGINAL Sanity-shaped data (the inference
   //    logic recognizes `_type: 'reference'` shapes directly). The link
   //    target map produced above feeds the `linkContentType` validations.
@@ -143,18 +150,29 @@ export async function pullSanity(options: PullSanityOptions): Promise<PullSanity
     writeFileSync(filePath, content, 'utf-8');
   }
 
-  if (refMappedDocs.length > 0) {
+  if (assetMappedDocs.length > 0) {
     const dataDir = join(output, 'data');
     mkdirSync(dataDir, { recursive: true });
-    const ndjson = refMappedDocs.map(d => JSON.stringify(d)).join('\n') + '\n';
+    const ndjson = assetMappedDocs.map(d => JSON.stringify(d)).join('\n') + '\n';
     writeFileSync(join(dataDir, 'entries.ndjson'), ndjson, 'utf-8');
+  }
+
+  if (assets.length > 0) {
+    const assetsDir = join(output, 'assets');
+    mkdirSync(assetsDir, { recursive: true });
+    const meta = toAssetMetadata(assets);
+    writeFileSync(
+      join(assetsDir, 'assets.json'),
+      JSON.stringify(meta, null, 2) + '\n',
+      'utf-8',
+    );
   }
 
   if (verbose) {
     process.stdout.write(
-      `  Wrote ${schemas.length} schema(s) + ${refMappedDocs.length} entry/entries to ${output}\n`,
+      `  Wrote ${schemas.length} schema(s) + ${assetMappedDocs.length} entry/entries + ${assets.length} asset(s) to ${output}\n`,
     );
   }
 
-  return { schemas, documents: refMappedDocs, assets, warnings, output };
+  return { schemas, documents: assetMappedDocs, assets, warnings, output };
 }

@@ -121,3 +121,5 @@ export { inferSchemas as inferSanitySchemas } from './sanity/sanity-schema-infer
 export type { InferenceWarning as SanityInferenceWarning, InferenceResult as SanityInferenceResult, InferenceOptions as SanityInferenceOptions } from './sanity/sanity-schema-inference.js';
 export { mapRefsToContentful, mapDocumentRefs } from './sanity/sanity-ref-mapper.js';
 export type { RefMapResult } from './sanity/sanity-ref-mapper.js';
+export { buildAssetUrlMap, mapImageRefsToLinks, mapDocumentAssets, toAssetMetadata } from './sanity/sanity-asset-mapper.js';
+export type { AssetMapResult, PullSanityAssetMeta } from './sanity/sanity-asset-mapper.js';
