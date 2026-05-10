@@ -95,6 +95,7 @@ Interactive SVG diagram of your content types and their relationships. Zoom, pan
 | **Offline simulation** | 10-step pipeline: load → validate → transform → link → resolve → convert → merge → validate → stats → report. Zero network calls. |
 | **Contentful validation** | Catches missing required fields, unknown fields, unresolved links, field type mismatches — the same errors Contentful would reject. |
 | **Pull from Contentful** | `cms-sim pull` downloads your existing content model and entries (read-only CDA token). Add `--management-token` to include all field validations. Modify locally, simulate, then apply when ready. |
+| **Pull from Sanity** | `cms-sim pull-sanity` converts a Sanity NDJSON export (`sanity dataset export`) into the same on-disk shape as `cms-sim pull`. Schema inference, `_ref` → Link Entry, image refs → Link Asset, Portable Text → RichText, and locale-shape `{en, es}` fan-out are all handled automatically. Offline, zero deps. |
 | **Mock data generator** | No data? No problem. Auto-generates realistic entries from your schemas with field-type-aware values and cross-references. |
 | **CMS migration preview** | Feed WordPress XML, Sanity NDJSON, or generic JSON exports alongside your Contentful schemas. See exactly how the migrated content will look. |
 | **CI/CD validation** | `cms-sim validate --json` for pipelines. Exit code 1 on errors. |
@@ -146,6 +147,32 @@ npx cms-sim --schemas=schemas/ --input=data/export.ndjson --transforms=transform
 # Auto-scaffold schemas + transforms from a WordPress export
 npx cms-sim scaffold --input=data/export.xml --output=my-project/
 ```
+
+#### `cms-sim pull-sanity` — zero-config Sanity → Contentful
+
+When you don't want to hand-write `transforms/`, `pull-sanity` converts a Sanity dataset NDJSON export (the file `sanity dataset export` produces) into the same on-disk shape that `cms-sim pull` writes for a real Contentful space — `contentful-space.json` + `schemas/<type>.js` + `data/entries.ndjson` + `assets/assets.json` — in one command:
+
+```bash
+# Generate the NDJSON from your Sanity project (their CLI, not ours)
+sanity dataset export production export.ndjson
+
+# Convert it to Contentful shape (offline, zero deps, read-only)
+npx cms-sim pull-sanity --input=export.ndjson --output=pulled-sanity/
+
+# Now everything downstream works the same as with cms-sim pull
+npx cms-sim --schemas=pulled-sanity/schemas/ --input=pulled-sanity/data/entries.ndjson --open
+npx cms-sim to-import --input=output/ --schemas=pulled-sanity/schemas/ --output=bundle/
+```
+
+What it handles automatically:
+
+- **Schema inference** from real document samples — Symbol / Text / Integer / Number / Boolean / Date / Object / RichText / Link Entry / Link Asset / Array variants. Disagreement between samples picks the dominant shape and emits a warning.
+- **`_ref` → Link Entry** rewrites for both top-level and nested arrays, plus `linkContentType` validations derived from the cross-document refs actually present in the corpus.
+- **Image refs → Link Asset** alongside a generated `assets/assets.json` index (id, title, fileName, contentType, url, size).
+- **Portable Text → Contentful RichText** (paragraph / heading / lists / blockquote / decorators / hyperlinks). Unknown marks, custom block types, and nested list levels emit explicit warnings while preserving the underlying text.
+- **Locale detection** (`{en, es}`, `{en-US, pt-BR}`, …). Each Sanity doc fans out to one document per detected locale; the matching schema fields are marked `localized: true`. `contentful-space.json` reflects the detected locales.
+
+The example at [`example-sanity-pull/`](../example-sanity-pull/) is a runnable walk-through against the link-vehicles dataset.
 
 ### 4. `contentful-migration` preview (`from-migrations`)
 
