@@ -219,3 +219,50 @@ describe('pullWordpress — output contract', () => {
     );
   });
 });
+
+// ── commit 3: ref rewriting + linkContentType inference ──────────
+
+describe('pullWordpress — refs (commit 3)', () => {
+  it('rewrites post.author to a Link Entry pointing at wp_author_<login>', async () => {
+    await pullWordpress({ output: tmpDir, inputContent: MINIMAL_WXR });
+    const lines = fs.readFileSync(path.join(tmpDir, 'data', 'entries.ndjson'), 'utf-8').trim().split('\n');
+    const post = lines.map(l => JSON.parse(l)).find(e => e.id === 'wp_42');
+    assert.deepEqual(post.data.author, {
+      sys: { type: 'Link', linkType: 'Entry', id: 'wp_author_jdoe' },
+    });
+  });
+
+  it('rewrites post.categories / post.tags to arrays of Link Entry sys', async () => {
+    await pullWordpress({ output: tmpDir, inputContent: MINIMAL_WXR });
+    const post = fs
+      .readFileSync(path.join(tmpDir, 'data', 'entries.ndjson'), 'utf-8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l))
+      .find(e => e.id === 'wp_42');
+    assert.deepEqual(post.data.categories, [
+      { sys: { type: 'Link', linkType: 'Entry', id: 'wp_category_tech' } },
+    ]);
+    assert.deepEqual(post.data.tags, [
+      { sys: { type: 'Link', linkType: 'Entry', id: 'wp_tag_javascript' } },
+    ]);
+  });
+
+  it('adds linkContentType validations to post schema fields based on real refs', async () => {
+    const result = await pullWordpress({ output: tmpDir, inputContent: MINIMAL_WXR });
+    const postSchema = result.schemas.find(s => s.id === 'post')!;
+
+    const author = postSchema.fields.find(f => f.id === 'author')!;
+    assert.equal(author.type, 'Link');
+    assert.equal(author.linkType, 'Entry');
+    assert.deepEqual(author.validations?.[0]?.linkContentType, ['author']);
+
+    const categories = postSchema.fields.find(f => f.id === 'categories')!;
+    assert.equal(categories.type, 'Array');
+    assert.equal(categories.items?.linkType, 'Entry');
+    assert.deepEqual(categories.items?.validations?.[0]?.linkContentType, ['category']);
+
+    const tags = postSchema.fields.find(f => f.id === 'tags')!;
+    assert.deepEqual(tags.items?.validations?.[0]?.linkContentType, ['tag']);
+  });
+});

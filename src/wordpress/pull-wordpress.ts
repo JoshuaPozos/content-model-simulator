@@ -23,6 +23,7 @@ import { join, resolve } from 'node:path';
 
 import { parseWXR } from './wxr-reader.js';
 import type { WXRSite } from './wxr-reader.js';
+import { mapWordpressRefs } from './wp-ref-mapper.js';
 import { inferSchemas } from '../shared/schema-inference.js';
 import type { InferenceWarning } from '../shared/schema-inference.js';
 import { detectLocales, expandDocumentsByLocale } from '../shared/locale-expander.js';
@@ -158,17 +159,22 @@ export async function pullWordpress(options: PullWordpressOptions): Promise<Pull
   if (includeAttachments) skipSet.delete('attachment');
   const filteredDocs = documents.filter(d => !skipSet.has(d.contentType) || extraIncludeTypes.includes(d.contentType));
 
-  // 4. Assign stable, prefixed ids so the ref mapper (commit 3) can target
-  //    cross-document refs without a runtime lookup.
+  // 4. Assign stable, prefixed ids so the ref mapper has predictable
+  //    targets for cross-document references.
   const idAssignedDocs: Document[] = filteredDocs.map(d => {
     const id = deriveId(d) || d.id;
     return { ...d, id };
   });
 
-  // 5. Tag every doc with a locale (the WXR doesn't carry per-doc locales by
-  //    default; locale plugins like Polylang land in commit 6). For now,
-  //    every doc gets `effectiveBaseLocale`.
-  const localizedDocs: Document[] = idAssignedDocs.map(d => ({
+  // 5. Rewrite cross-document references (post.author / categories[] / tags[] /
+  //    category.parent) into Contentful Entry-link sys shapes, and harvest the
+  //    per-(content type, field) set of target content types for the inference
+  //    `linkContentType` derivation.
+  const { documents: refMappedDocs, linkTargets } = mapWordpressRefs(idAssignedDocs);
+
+  // 6. Tag every doc with a locale (the WXR doesn't carry per-doc locales by
+  //    default; locale plugins like Polylang land in a follow-up commit).
+  const localizedDocs: Document[] = refMappedDocs.map(d => ({
     ...d,
     locale: d.locale || effectiveBaseLocale,
   }));
@@ -197,7 +203,7 @@ export async function pullWordpress(options: PullWordpressOptions): Promise<Pull
       docs.map(d => (d.data || {}) as Record<string, unknown>),
     ]),
   );
-  const { schemas, warnings } = inferSchemas(samplesByType, { localizedFields });
+  const { schemas, warnings } = inferSchemas(samplesByType, { linkTargets, localizedFields });
 
   if (verbose && warnings.length > 0) {
     process.stdout.write(`  ${warnings.length} inference warning(s):\n`);

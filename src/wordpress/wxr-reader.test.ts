@@ -236,14 +236,19 @@ describe('parseWXRString', () => {
       assert.equal(post!.path, '/hello-world');
     });
 
-    it('extracts inline categories', () => {
+    it('extracts inline category slugs (not display names)', () => {
+      // Changed in v0.6.1: extractInlineTerms now emits the `nicename`
+      // attribute (slug, e.g. "tech"), not the CDATA content
+      // (display name, e.g. "Technology"). The slug is WordPress's
+      // canonical identifier for cross-references, so this matches
+      // what `cms-sim pull-wordpress` and downstream tooling expect.
       const post = result.documents.find(d => d.contentType === 'post');
-      assert.deepEqual(post!.data!.categories, ['Technology']);
+      assert.deepEqual(post!.data!.categories, ['tech']);
     });
 
-    it('extracts inline tags', () => {
+    it('extracts inline tag slugs (not display names)', () => {
       const post = result.documents.find(d => d.contentType === 'post');
-      assert.deepEqual(post!.data!.tags, ['JavaScript']);
+      assert.deepEqual(post!.data!.tags, ['javascript']);
     });
 
     it('extracts non-internal postmeta', () => {

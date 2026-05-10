@@ -316,10 +316,20 @@ function decodeCDATA(text: string): string {
 }
 
 /** Extract inline <category> elements assigned to a post. */
+/**
+ * Extract inline category and post_tag references from a `<item>` block.
+ *
+ * Emits the term **slug** (the `nicename` attribute), not the human-readable
+ * name (the CDATA content). The slug is WordPress's canonical identifier for
+ * a taxonomy term, so it's what cross-references in
+ * `cms-sim pull-wordpress` (and any downstream tool) should resolve against.
+ * The human-readable name remains available on the matching `<wp:category>` /
+ * `<wp:term>` block (which is parsed separately).
+ */
 function extractInlineTerms(xml: string): { categories: string[]; tags: string[] } {
   const categories: string[] = [];
   const tags: string[] = [];
-  const re = /<category\s+domain="([^"]+)"\s+nicename="[^"]*"><!\[CDATA\[(.*?)\]\]><\/category>/g;
+  const re = /<category\s+domain="([^"]+)"\s+nicename="([^"]*)"><!\[CDATA\[(.*?)\]\]><\/category>/g;
   let m;
   while ((m = re.exec(xml)) !== null) {
     if (m[1] === 'category') categories.push(m[2]);

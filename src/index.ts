@@ -111,6 +111,8 @@ export { analyzeWXR, generateScaffold, scaffoldFromWXR } from './wordpress/wxr-s
 export type { ScaffoldAnalysis, AnalyzedContentType, AnalyzedField, ScaffoldOptions, ScaffoldOutput } from './wordpress/wxr-scaffold.js';
 export { pullWordpress } from './wordpress/pull-wordpress.js';
 export type { PullWordpressOptions, PullWordpressResult } from './wordpress/pull-wordpress.js';
+export { mapWordpressRefs } from './wordpress/wp-ref-mapper.js';
+export type { WordpressRefMapResult } from './wordpress/wp-ref-mapper.js';
 
 // ── Shared (source-agnostic pull plumbing) ──────────────────────
 export { inferSchemas } from './shared/schema-inference.js';
