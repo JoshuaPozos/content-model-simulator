@@ -26,6 +26,7 @@ import type { WXRSite } from './wxr-reader.js';
 import { mapWordpressRefs } from './wp-ref-mapper.js';
 import { mapWordpressAssets } from './wp-asset-mapper.js';
 import type { WordpressAssetMeta } from './wp-asset-mapper.js';
+import { mapWordpressBodies } from './wp-body-mapper.js';
 import { inferSchemas } from '../shared/schema-inference.js';
 import type { InferenceWarning } from '../shared/schema-inference.js';
 import { detectLocales, expandDocumentsByLocale } from '../shared/locale-expander.js';
@@ -194,9 +195,14 @@ export async function pullWordpress(options: PullWordpressOptions): Promise<Pull
   //    for the inference `linkContentType` derivation.
   const { documents: refMappedDocs, linkTargets } = mapWordpressRefs(filteredDocs);
 
+  // 6b. Convert HTML body/excerpt fields to Contentful RichText documents.
+  //     `parseWXR` has already stripped Gutenberg block comments, so this
+  //     is uniform HTML → RichText regardless of editor.
+  const bodyMappedDocs = mapWordpressBodies(refMappedDocs);
+
   // 7. Tag every doc with a locale (the WXR doesn't carry per-doc locales by
   //    default; locale plugins like Polylang land in a follow-up commit).
-  const localizedDocs: Document[] = refMappedDocs.map(d => ({
+  const localizedDocs: Document[] = bodyMappedDocs.map(d => ({
     ...d,
     locale: d.locale || effectiveBaseLocale,
   }));
