@@ -1,10 +1,15 @@
 /**
- * Content Model Simulator — Sanity Locale Detector + Expander (v0.6.0 M7)
+ * Content Model Simulator — Locale Detector + Expander (v0.6.0 M7 → shared in v0.6.1)
  *
- * Detects locale-shaped values in normalized Sanity documents
+ * Detects locale-shaped values in normalized source documents
  * (`{en: '…', es: '…'}` — a plain object whose keys all match a locale
  * code pattern) and rewrites the corpus so each `Document` carries
  * exactly one locale tag, mirroring what `cms-sim simulate` expects.
+ *
+ * Source-agnostic: only inspects the *value* shape, never the
+ * surrounding document's content type or origin. Works equally well
+ * for Sanity NDJSON exports and WordPress WXR-derived documents (when
+ * a plugin like Polylang stores translations on the same field).
  *
  * Without this pass the schema-inference step classifies localized
  * fields as plain `Object` and the simulator can't merge entries across

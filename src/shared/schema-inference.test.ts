@@ -1,5 +1,10 @@
 /**
- * Tests for src/sanity/sanity-schema-inference.js — v0.6.0 M2.
+ * Tests for src/shared/schema-inference.js — v0.6.0 M2 (originally Sanity-only;
+ * promoted to shared/ in v0.6.1 so WordPress and future source adapters can
+ * reuse it. The detection logic is intentionally generic — it recognizes
+ * both Sanity-shaped (`_type: 'reference'`, `_type: 'image'`) and
+ * Contentful-shaped (`{sys: {type: 'Link', linkType: 'Entry'/'Asset'}}`)
+ * values without caring which source produced them).
  *
  * Field-type inference is what differentiates a useful pull from a
  * placeholder. These tests cover the per-shape mapping (string sizes,
@@ -12,8 +17,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { inferSchemas } from './sanity-schema-inference.js';
-import type { DocumentSamplesByType } from './sanity-schema-inference.js';
+import { inferSchemas } from './schema-inference.js';
+import type { DocumentSamplesByType } from './schema-inference.js';
 
 function group(typeId: string, docs: Array<Record<string, unknown>>): DocumentSamplesByType {
   return new Map([[typeId, docs]]);

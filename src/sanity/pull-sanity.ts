@@ -18,11 +18,11 @@ import { join } from 'node:path';
 
 import { parseSanity, parseSanityString } from './sanity-reader.js';
 import type { SanityImageAsset } from './sanity-reader.js';
-import { inferSchemas } from './sanity-schema-inference.js';
-import type { InferenceWarning } from './sanity-schema-inference.js';
+import { inferSchemas } from '../shared/schema-inference.js';
+import type { InferenceWarning } from '../shared/schema-inference.js';
 import { mapDocumentRefs } from './sanity-ref-mapper.js';
 import { mapDocumentAssets, toAssetMetadata } from './sanity-asset-mapper.js';
-import { detectLocales, expandDocumentsByLocale } from './sanity-locale-expander.js';
+import { detectLocales, expandDocumentsByLocale } from '../shared/locale-expander.js';
 import type { ContentTypeDefinition, Document } from '../types.js';
 
 // ── Public API ───────────────────────────────────────────────────
